@@ -23,12 +23,13 @@ using Microsoft.PowerFx.Core.Types.Enums;
 using Microsoft.PowerFx.Core.Utils;
 using Microsoft.PowerFx.Functions;
 using Microsoft.PowerFx.Interpreter;
+using Microsoft.PowerFx.Tests;
 using Microsoft.PowerFx.Types;
 using Xunit;
 using Xunit.Sdk;
 using static Microsoft.PowerFx.Core.Tests.LazyTypeTests;
 
-namespace Microsoft.PowerFx.Tests
+namespace Microsoft.PowerFx.Interpreter.Tests
 {
     public class RecalcEngineTests : PowerFxTest
     {
@@ -382,7 +383,7 @@ namespace Microsoft.PowerFx.Tests
             var engine = new RecalcEngine(config);
 
             engine.UpdateVariable("A", 1m);
-            engine.AddUserDefinitions("B=A*2;C=A*B;", onUpdate: OnUpdate);
+            engine.AddUserDefinitions("B:=A*2;C:=A*B;", onUpdate: OnUpdate);
             AssertUpdate("B-->2;C-->2;");
 
             // Can't set formulas, they're read only 
@@ -545,7 +546,7 @@ namespace Microsoft.PowerFx.Tests
             {
                 MaxCallDepth = 100
             };
-            var recalcEngine = new RecalcEngine(config);
+            var recalcEngine = new RecalcEngine(config, numberIsFloat: true);
 
             try
             {
@@ -571,12 +572,12 @@ namespace Microsoft.PowerFx.Tests
         [InlineData("foo(x: Number, y:Number):Number = x - Abs(y);", "foo(myArg,1)", 9.0)]
         public void UserDefinedFunctionSymbolTableTest(string script, string expression, double expected)
         {
-            var engine = new RecalcEngine();
+            var engine = new RecalcEngine(numberIsFloat: true);
             var symbolTable = new SymbolTable();
 
             engine.UpdateVariable("myArg", FormulaValue.New(10));
 
-            symbolTable.AddUserDefinedFunction(script, CultureInfo.InvariantCulture, engine.SupportedFunctions, engine.PrimitiveTypes);
+            symbolTable.AddUserDefinedFunction(script, CultureInfo.InvariantCulture, engine.SupportedFunctions, engine.BuiltInNamedTypes);
 
             var check = engine.Check(expression, symbolTable: symbolTable);
             var result = check.GetEvaluator().Eval();
@@ -603,9 +604,9 @@ namespace Microsoft.PowerFx.Tests
         public void FunctionPrecedenceTest(string script, double expected)
         {
             SymbolTable st = new SymbolTable { DebugName = "Extras" };
-            st.AddConstant("K1", FormulaValue.New(9999));            
+            st.AddConstant("K1", FormulaValue.New(9999));
 
-            var engine = new RecalcEngine();
+            var engine = new RecalcEngine(numberIsFloat: true);
             engine.AddUserDefinedFunction(script, symbolTable: st);
 
             var check = engine.Check("foo(1)");
@@ -619,7 +620,7 @@ namespace Microsoft.PowerFx.Tests
         [Fact]
         public void ShadowingFunctionPrecedenceTest()
         {
-            var engine = new RecalcEngine();
+            var engine = new RecalcEngine(numberIsFloat: true);
             engine.AddUserDefinedFunction("Concat(x:Text):Text = \"xyz\"; Average(x:Number):Number = 11111;");
 
             var check = engine.Check("Concat(\"abc\")");
@@ -648,10 +649,48 @@ namespace Microsoft.PowerFx.Tests
 
             check = engine.Check("CountRows(ShowColumns([{A: 123}, {A: 124}, {A:125}, {A:126}, {A: 127}]))");
             Assert.True(check.IsSuccess);
-            Assert.Equal(FormulaType.Decimal, check.ReturnType);
+            Assert.Equal(FormulaType.Number, check.ReturnType);
 
             result = check.GetEvaluator().Eval();
             Assert.Equal(3, result.AsDouble());
+        }
+
+        [Fact]
+        public void ShadowingFunctionPrecedenceTest_Decimal()
+        {
+            var engine = new RecalcEngine(numberIsFloat: false);
+            engine.AddUserDefinedFunction("Concat(x:Text):Text = \"xyz\"; Average(x:Number):Number = 11111;");
+
+            var check = engine.Check("Concat(\"abc\")");
+            Assert.True(check.IsSuccess);
+            Assert.Equal(FormulaType.String, check.ReturnType);
+
+            var result = check.GetEvaluator().Eval();
+            Assert.Equal("xyz", ((StringValue)result).Value);
+
+            check = engine.Check("Average(123)");
+            Assert.True(check.IsSuccess);
+            Assert.Equal(FormulaType.Decimal, check.ReturnType);
+
+            result = check.GetEvaluator().Eval();
+            Assert.Equal(11111, result.AsDecimal());
+
+            engine.AddUserDefinitions("Test := Type({A: Number}); TestTable := Type([{A: Number}]);" +
+                "Filter(X: TestTable):Test = First(X); ShowColumns(X: TestTable):TestTable = FirstN(X, 3);");
+
+            check = engine.Check("Filter([{A: 123}]).A");
+            Assert.True(check.IsSuccess);
+            Assert.Equal(FormulaType.Decimal, check.ReturnType);
+
+            result = check.GetEvaluator().Eval();
+            Assert.Equal(123, result.AsDecimal());
+
+            check = engine.Check("CountRows(ShowColumns([{A: 123}, {A: 124}, {A:125}, {A:126}, {A: 127}]))");
+            Assert.True(check.IsSuccess);
+            Assert.Equal(FormulaType.Decimal, check.ReturnType);
+
+            result = check.GetEvaluator().Eval();
+            Assert.Equal(3, result.AsDecimal());
         }
 
         [Theory]
@@ -708,7 +747,7 @@ namespace Microsoft.PowerFx.Tests
         {
             var config = new PowerFxConfig();
             config.EnableSetFunction();
-            var recalcEngine = new RecalcEngine(config);
+            var recalcEngine = new RecalcEngine(config, numberIsFloat: true);
             recalcEngine.UpdateVariable("a", 1m);
 
             var definitionsCheckResult = recalcEngine.AddUserDefinedFunction(udfExpression, CultureInfo.InvariantCulture, symbolTable: recalcEngine.EngineSymbols, allowSideEffects: true);
@@ -748,7 +787,7 @@ namespace Microsoft.PowerFx.Tests
         {
             var config = new PowerFxConfig();
             config.EnableSetFunction();
-            var engine = new RecalcEngine(config);
+            var engine = new RecalcEngine(config, numberIsFloat: true);
             engine.UpdateVariable("x", 1m);
 
             var result = engine.AddUserDefinedFunction(udfExpression, CultureInfo.InvariantCulture, symbolTable: engine.EngineSymbols, allowSideEffects: allowSideEffects);
@@ -833,6 +872,71 @@ namespace Microsoft.PowerFx.Tests
         }
 
         [Fact]
+        public void PageableUDFTest()
+        {
+            var symbolTable = new DelegatableSymbolTable();
+            var schema = DType.CreateTable(
+                new TypedName(DType.Guid, new DName("ID")),
+                new TypedName(DType.Number, new DName("Value")));
+            symbolTable.AddEntity(new TestDelegableDataSource(
+                "MyDataSource",
+                schema,
+                new TestDelegationMetadata(
+                        new DelegationCapability(DelegationCapability.Filter | DelegationCapability.Count),
+                        schema,
+                        new FilterOpMetadata(
+                            schema,
+                            new Dictionary<DPath, DelegationCapability>(),
+                            new Dictionary<DPath, DelegationCapability>(),
+                            new DelegationCapability(DelegationCapability.GreaterThan),
+                            null)),
+                true));
+            symbolTable.AddType(new DName("MyDataSourceTableType"), FormulaType.Build(schema));
+            symbolTable.AddType(new DName("Number"), FormulaType.Decimal);
+            var config = new PowerFxConfig()
+            {
+                SymbolTable = symbolTable
+            };
+
+            var recalcEngine = new RecalcEngine(config);
+
+            recalcEngine.AddUserDefinedFunction("A():MyDataSourceTableType = Filter(MyDataSource, Value > 10);C():MyDataSourceTableType = A(); CheckCountRowsOfUDF():Number = CountRows(C()); CheckCountRowsOfDS():Number = CountRows(MyDataSource);", CultureInfo.InvariantCulture, symbolTable: recalcEngine.EngineSymbols, allowSideEffects: true);
+            var result = recalcEngine.Check("A()");
+            Assert.True(result.IsSuccess);
+            var callNode = result.Binding.Top.AsCall();
+            Assert.NotNull(callNode);
+            var callInfo = result.Binding.GetInfo(callNode);
+            Assert.True(callInfo.Function.IsAsyncInvocation(callNode, result.Binding));
+            Assert.True(callInfo.Function.IsServerDelegatable(callNode, result.Binding));
+
+            result = recalcEngine.Check("CheckCountRowsOfUDF()");
+            Assert.True(result.IsSuccess);
+            callNode = result.Binding.Top.AsCall();
+            Assert.NotNull(callNode);
+            callInfo = result.Binding.GetInfo(callNode);
+            Assert.True(callInfo.Function.IsAsyncInvocation(callNode, result.Binding));
+            Assert.True(callInfo.Function.IsServerDelegatable(callNode, result.Binding));
+            Assert.False(callInfo.Function.SupportsPaging(callNode, result.Binding));
+
+            result = recalcEngine.Check("C()");
+            Assert.True(result.IsSuccess);
+            callNode = result.Binding.Top.AsCall();
+            Assert.NotNull(callNode);
+            callInfo = result.Binding.GetInfo(callNode);
+            Assert.True(callInfo.Function.IsAsyncInvocation(callNode, result.Binding));
+            Assert.True(callInfo.Function.IsServerDelegatable(callNode, result.Binding));
+
+            result = recalcEngine.Check("CheckCountRowsOfDS()");
+            Assert.True(result.IsSuccess);
+            callNode = result.Binding.Top.AsCall();
+            Assert.NotNull(callNode);
+            callInfo = result.Binding.GetInfo(callNode);
+            Assert.True(callInfo.Function.IsAsyncInvocation(callNode, result.Binding));
+            Assert.True(callInfo.Function.IsServerDelegatable(callNode, result.Binding));
+            Assert.False(callInfo.Function.SupportsPaging(callNode, result.Binding));
+        }
+
+        [Fact]
         public void TestInheritanceOfDelegationWarningsInUDFs()
         {
             var symbolTable = new DelegatableSymbolTable();
@@ -873,11 +977,17 @@ namespace Microsoft.PowerFx.Tests
         [Fact]
         public async Task FunctionInner()
         {
+            Dictionary<DName, FormulaType> textPrimitiveType =
+                new Dictionary<DName, FormulaType>() 
+                {
+                    { BuiltInTypeNames.String_Text, FormulaType.String }, // Text
+                };
+
             // Inner table 
-            SymbolTable stInner = SymbolTable.WithPrimitiveTypes();
+            SymbolTable stInner = SymbolTable.WithNamedTypes(textPrimitiveType);
             stInner.AddUserDefinedFunction("Func1() : Text = \"inner\";");
 
-            SymbolTable st = SymbolTable.WithPrimitiveTypes();
+            SymbolTable st = SymbolTable.WithNamedTypes(textPrimitiveType);
             st.AddUserDefinedFunction("Func2() : Text = Func1() & \"2\";", symbolTable: stInner);
 
             var engine = new RecalcEngine();
@@ -1744,7 +1854,7 @@ namespace Microsoft.PowerFx.Tests
                 ExpressionError firstError = cr.Errors.First();
 
                 Assert.Equal(es, firstError.Severity);
-                Assert.Equal("Incompatible types for comparison. These types can't be compared: Decimal, Text.", firstError.Message);
+                Assert.Equal("Incompatible types for comparison. These types can't be compared: Number, Text.", firstError.Message);
             }
         }
 
@@ -1903,29 +2013,13 @@ namespace Microsoft.PowerFx.Tests
             true,
             1.0)]
 
-        // Types with UDF restricted primitive types resolve successfully 
-        [InlineData(
-            @"Patient := Type({DOB: DateTimeTZInd, Weight: Decimal, Dummy: None}); 
-              Patients := Type([Patient]);
-              Dummy():Number = CountRows([]);",
-            "Dummy()",
-            true,
-            true,
-            0.0)]
-
-        // Aggregate types with restricted types are not allowed in UDF
-        [InlineData(
-            @"Patient := Type({DOB: DateTimeTZInd, Weight: Decimal, Dummy: None}); 
-              Patients := Type([Patient]);
-              getAnomaly(p: Patients): Patients = Filter(p, Weight < 0);",
-            "",
-            false)]
-
         [InlineData(
             @"Patient := Type({Name: Text, Details: {h: Number, w:Decimal}}); 
               getPatient(): Patient = {Name:""Alice"", Details: {h: 1, w: 2}};",
-            "",
-            false)]
+            "getPatient().Details.h",
+            true,
+            true,
+            1)]
 
         // Cycles not allowed
         [InlineData(
@@ -2002,6 +2096,7 @@ namespace Microsoft.PowerFx.Tests
             "countMinors([{Name: \"Bob\", Age: 21, Title: \"Engineer\"}, {Name: \"Alice\", Age: 25, Title: \"Manager\"}])",
             true,
             false)]
+
         [InlineData(
             @"Employee := Type({Name: Text, Age: Number, Title: Text}); Employees := Type([Employee]);  EmployeeNames := Type([{Name: Text}]); 
               getNames(e: Employees):EmployeeNames = ShowColumns(e, Name); 
@@ -2023,13 +2118,13 @@ namespace Microsoft.PowerFx.Tests
         public void UserDefinedTypeTest(string userDefinitions, string evalExpression, bool isValidDefinition, bool isValidEval = false, double expectedResult = 0)
         {
             var config = new PowerFxConfig();
-            var recalcEngine = new RecalcEngine(config);
+            var recalcEngine = new RecalcEngine(config, numberIsFloat: true);
             var parserOptions = new ParserOptions()
             {
                 AllowsSideEffects = false,
             };
 
-            var entityType = new Interpreter.Tests.DatabaseSimulationTests.TestEntityType(new Tests.BindingEngineTests.LazyRecursiveRecordType().ToTable()._type);
+            var entityType = new Interpreter.Tests.DatabaseSimulationTests.TestEntityType(new BindingEngineTests.LazyRecursiveRecordType().ToTable()._type);
             var entityValue = new Interpreter.Tests.DatabaseSimulationTests.TestEntityValue(IRContext.NotInSource(entityType));
             recalcEngine._symbolTable.AddType(new DName("TestEntity"), entityType);
             recalcEngine._symbolValues.Add("Entity", entityValue);
@@ -2062,6 +2157,39 @@ namespace Microsoft.PowerFx.Tests
             }
         }
 
+        // named formulas, UDTs, and UDFs are all in seperate namespaces. 
+        [Theory]
+        [InlineData("a = 3; a = 4;", false)]
+        [InlineData("f():Number = 4; f():Number = 5;", false)]
+        [InlineData("f():Number = 4; f(a:Boolean):Boolean = false;", false)]
+        [InlineData("T := Type(Number); T := Type(Boolean);", false)]
+        [InlineData("a := Type(Number); a = 3;", true)]
+        [InlineData("a := Type(Number); a():Number = 3;", true)]
+        [InlineData("a = 3;  a():Number = 4;", true)]
+        public void TestDuplicateUserDefinitions(string definition, bool valid)
+        {
+            var engine = new RecalcEngine(new PowerFxConfig());
+
+            engine.TryAddUserDefinitions(definition, out var errors, new ParserOptions() { AllowEqualOnlyNamedFormulas = true });
+
+            Assert.True((valid && !errors.Any()) || (!valid && errors.Any()));
+        }
+
+        [Theory]
+        [InlineData("a := 3; a := 4;", false)]
+        [InlineData("T := Type(Number); T := Type(Boolean);", false)]
+        [InlineData("a := Type(Number); a := 3;", true)]
+        [InlineData("a := 3; a := Type(Number);", true)]
+        [InlineData("a := 3;  a():Number = 4;", true)]
+        public void TestDuplicateUserDefinitions_ColonEqualRequired(string definition, bool valid)
+        {
+            var engine = new RecalcEngine(new PowerFxConfig());
+
+            engine.TryAddUserDefinitions(definition, out var errors, new ParserOptions());
+
+            Assert.True((valid && !errors.Any()) || (!valid && errors.Any()));
+        }
+
         [Theory]
         [InlineData(
             "F():Point = {x: 5, y:5};",
@@ -2085,7 +2213,7 @@ namespace Microsoft.PowerFx.Tests
         public void UDFImperativeVsRecordAmbiguityTest(string udf, string evalExpression, bool isValid, double expectedResult = 0)
         {
             var config = new PowerFxConfig();
-            var recalcEngine = new RecalcEngine(config);
+            var recalcEngine = new RecalcEngine(config, numberIsFloat: true);
             var parserOptions = new ParserOptions()
             {
                 AllowsSideEffects = true,
@@ -2093,6 +2221,7 @@ namespace Microsoft.PowerFx.Tests
 
             var extraSymbols = new SymbolTable();
             extraSymbols.AddType(new DName("Point"), FormulaType.Build(TestUtils.DT("![x:n, y:n]")));
+            extraSymbols.AddType(new DName("Number"), FormulaType.Number);
 
             if (isValid)
             {
@@ -2210,7 +2339,7 @@ namespace Microsoft.PowerFx.Tests
         public void RecordOfTests(string userDefinitions, string evalExpression, bool isValid, double expectedResult = 0)
         {
             var config = new PowerFxConfig();
-            var recalcEngine = new RecalcEngine(config);
+            var recalcEngine = new RecalcEngine(config, numberIsFloat: true);
             var parserOptions = new ParserOptions();
 
             recalcEngine.Config.SymbolTable.AddType(new DName("Accounts"), FormulaType.Build(TestUtils.DT("*[id: n, name:s, address:s]")));
@@ -2225,6 +2354,29 @@ namespace Microsoft.PowerFx.Tests
             {
                 Assert.Throws<InvalidOperationException>(() => recalcEngine.AddUserDefinitions(userDefinitions, CultureInfo.InvariantCulture));
             }
+        }
+
+        [Theory]
+        [InlineData(
+            "Point := Type({x:Number, y: Number});Dist(p : Point) : Number = Sqrt(p.x * p.x + p.y * p.y);",
+            "Dist({x:5, y:5, name:\"Hello\"})",
+            "Invalid argument type. Input Record value, contains an unexpected additional field 'name'.")]
+        [InlineData(
+            "T := Type([{x:Number}]);F(t : T) : Number = First(t).x;",
+            "F([{x:Float(5), y: 6}])",
+            "Invalid argument type. Input Table value, contains an unexpected additional field 'y'.")]
+        public void UDFAggregateInputErrorMessage(string userDefinitions, string evalExpression, string expectedError)
+        {
+            var config = new PowerFxConfig();
+            var recalcEngine = new RecalcEngine(config);
+            var parserOptions = new ParserOptions();
+            recalcEngine.AddUserDefinitions(userDefinitions, CultureInfo.InvariantCulture);
+            var ex = Assert.Throws<AggregateException>(() =>
+            {
+                recalcEngine.Eval(evalExpression, options: parserOptions);
+            });
+            Assert.Single(ex.InnerExceptions);
+            Assert.Contains(expectedError, ex.InnerExceptions.First().Message);
         }
 
         #region Test

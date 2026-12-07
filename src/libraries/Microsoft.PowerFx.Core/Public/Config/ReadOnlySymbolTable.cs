@@ -294,7 +294,7 @@ namespace Microsoft.PowerFx
         }
 
         // Helper to create a ReadOnly symbol table around a set of core types. 
-        internal static ReadOnlySymbolTable NewDefaultTypes(IEnumerable<KeyValuePair<DName, FormulaType>> types)
+        internal static ReadOnlySymbolTable NewDefaultTypes(IEnumerable<KeyValuePair<DName, FormulaType>> types, FormulaType numberTypeIs = null)
         {
             Contracts.AssertValue(types);
 
@@ -304,6 +304,12 @@ namespace Microsoft.PowerFx
             };
             
             s.AddTypes(types);
+
+            if (numberTypeIs != null)
+            {
+                s.AddType(BuiltInTypeNames.Number_Alias, numberTypeIs);
+            }
+
             return s;
         }
 
@@ -323,8 +329,6 @@ namespace Microsoft.PowerFx
             s.AddTypes(types);
             return s;
         }
-
-        internal static readonly ReadOnlySymbolTable PrimitiveTypesTableInstance = NewDefaultTypes(FormulaType.PrimitiveTypes);
 
         /// <summary>
         /// Helper to create a symbol table around a set of core functions.
@@ -408,6 +412,12 @@ namespace Microsoft.PowerFx
         }
 
         // Hook from Lookup - Get just variables. 
+        internal virtual bool TryGetAttributeDefinition(string name, out IAttributeDefinition definition)
+        {
+            definition = null;
+            return false;
+        }
+
         internal virtual bool TryGetVariable(DName name, out NameLookupInfo symbol, out DName displayName)
         {
             symbol = default;

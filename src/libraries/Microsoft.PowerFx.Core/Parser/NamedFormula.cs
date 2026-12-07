@@ -1,6 +1,8 @@
 ﻿// Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+using System;
+using System.Collections.Generic;
 using Microsoft.PowerFx.Core.Utils;
 using Microsoft.PowerFx.Syntax;
 
@@ -14,9 +16,12 @@ namespace Microsoft.PowerFx.Core.Parser
 
         internal int StartingIndex { get; }
 
-        internal PartialAttribute Attribute { get; }
+        internal IReadOnlyList<Attribute> Attributes { get; }
 
-        public NamedFormula(IdentToken ident, Formula formula, int startingIndex, PartialAttribute attribute = null)
+        // used by the pretty printer to get the proper operator in the output
+        internal bool ColonEqual { get; }
+
+        public NamedFormula(IdentToken ident, Formula formula, int startingIndex, bool colonEqual, IReadOnlyList<Attribute> attributes = null)
         {
             Contracts.AssertValue(ident);
             Contracts.AssertValue(formula);
@@ -24,7 +29,8 @@ namespace Microsoft.PowerFx.Core.Parser
             Ident = ident;
             Formula = formula;
             StartingIndex = startingIndex;
-            Attribute = attribute;
+            ColonEqual = colonEqual;
+            Attributes = attributes ?? Array.Empty<Attribute>();
         }
     }
 }

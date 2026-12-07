@@ -55,12 +55,24 @@ namespace Microsoft.PowerFx.Core.Parser
         /// Parses a formulas script and returns the result. (Obsolete: Use unified UDF parser.)
         /// </summary>
         /// <param name="script">The formulas script to parse.</param>
-        /// <param name="loc">The culture info to use for parsing. Optional.</param>
+        /// <param name="loc">The culture info to use for parsing. Optional.</param> 
         /// <returns>The result of parsing the formulas script.</returns>
         [Obsolete("Use unified UDF parser")]
         public static ParseFormulasResult ParseFormulasScript(string script, CultureInfo loc = null)
         {
             return TexlParser.ParseFormulasScript(script, loc);
+        }
+
+        /// <summary>
+        /// Parses a formulas script and returns the result. (Obsolete: Use unified UDF parser.)
+        /// </summary>
+        /// <param name="script">The formulas script to parse.</param>
+        /// <param name="parserOptions">Parser options, including culture, to use for parsing.</param>
+        /// <returns>The result of parsing the formulas script.</returns>
+        [Obsolete("Use unified UDF parser")]
+        public static ParseFormulasResult ParseFormulasScript(string script, ParserOptions parserOptions)
+        {
+            return TexlParser.ParseFormulasScript(script, parserOptions);
         }
     }
 
@@ -148,6 +160,11 @@ namespace Microsoft.PowerFx.Core.Parser
         internal bool IsParseValid { get; }
 
         /// <summary>
+        /// Gets the attributes applied to this UDF.
+        /// </summary>
+        internal IReadOnlyList<Attribute> Attributes { get; }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="UDF"/> class with the specified properties.
         /// </summary>
         /// <param name="ident">The identifier token of the UDF.</param>
@@ -158,7 +175,8 @@ namespace Microsoft.PowerFx.Core.Parser
         /// <param name="isImperative">A value indicating whether the UDF is imperative.</param>
         /// <param name="numberIsFloat">A value indicating whether numbers are treated as floats in the UDF.</param>
         /// <param name="isValid">A value indicating whether the UDF is parse valid.</param>
-        public UDF(IdentToken ident, Token colonToken, IdentToken returnType, HashSet<UDFArg> args, TexlNode body, bool isImperative, bool numberIsFloat, bool isValid)
+        /// <param name="attributes">The attributes applied to this UDF.</param>
+        public UDF(IdentToken ident, Token colonToken, IdentToken returnType, HashSet<UDFArg> args, TexlNode body, bool isImperative, bool numberIsFloat, bool isValid, IReadOnlyList<Attribute> attributes = null)
         {
             Ident = ident;
             ReturnType = returnType;
@@ -168,6 +186,7 @@ namespace Microsoft.PowerFx.Core.Parser
             NumberIsFloat = numberIsFloat;
             IsParseValid = isValid;
             ReturnTypeColonToken = colonToken;
+            Attributes = attributes ?? Array.Empty<Attribute>();
         }
     }
 

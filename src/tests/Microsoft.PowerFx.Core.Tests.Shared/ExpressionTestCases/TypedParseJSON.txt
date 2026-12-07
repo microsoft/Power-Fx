@@ -29,12 +29,6 @@ Date(1984,1,1)
 >> ParseJSON("""1900-12-31T23:59:59.999""", Date)
 Date(1900,12,31)
 
->> ParseJSON("""2008-01-01T12:12:12.100""", DateTime)
-DateTime(2008,1,1,12,12,12,100)
-
->> ParseJSON("""1900-12-31""", DateTime)
-DateTime(1900,12,31,0,0,0,0)
-
 >> ParseJSON("""11:59:59.999""", Time)
 Time(11,59,59,999)
 
@@ -47,11 +41,13 @@ true
 >> ParseJSON("""12:34:56.789""", Time) = TimeValue(ParseJSON("""12:34:56.7891"""))
 false
 
+// DateTimeTZInd is not implemented by the interpreter. Old result used to be DateTime(1900,12,31,0,0,0,0) which is incorrect, it has lots its TZInd.
 >> ParseJSON("""1900-12-31T00:00:00.000Z""", DateTimeTZInd)
-DateTime(1900,12,31,0,0,0,0)
+Errors: Error 42-55: Name isn't valid. 'DateTimeTZInd' isn't recognized.|Error 0-56: Invalid argument 'DateTimeTZInd'. Expected valid type name or inline type expression.
 
+// DateTimeTZInd is not implemented by the interpreter. Old result used to be DateTime(1900,12,31,0,0,0,0) which is incorrect, it has lots its TZInd.
 >> ParseJSON("""1900-12-31T00:00:00.000-08:00""", DateTimeTZInd)
-DateTime(1900,12,31,8,0,0,0)
+Errors: Error 47-60: Name isn't valid. 'DateTimeTZInd' isn't recognized.|Error 0-61: Invalid argument 'DateTimeTZInd'. Expected valid type name or inline type expression.
 
 >> Value(ParseJSON("42", Dynamic))
 42
@@ -81,6 +77,9 @@ false
 // record missing field
 >> ParseJSON("{""Name"": ""SpongeBob"", ""Age"": 1}", Type({Name: Text, Age: Number, Aquatic: Boolean})).Name
 "SpongeBob"
+
+>> ParseJSON("{""a"": 5, ""b"":true}", Type({a: Number}))
+{a:5}
 
 // Deeply nested record with table
 >> ParseJSON("{""a"": {""b"" : { ""c"" : [1, 2, 3, 4]}}}", Type({a: {b: {c: [Number]}}}))
@@ -119,19 +118,16 @@ Errors: Error 18-25: Name isn't valid. 'UnKnown' isn't recognized.|Error 0-26: I
 Error({Kind:ErrorKind.InvalidJSON})
 
 >> ParseJSON("true", Void)
-Errors: Error 18-22: Unsupported type 'Void' in type argument.
-
->> ParseJSON("{""a"": 5, ""b"":true}", Type({a: Number}))
-Error({Kind:ErrorKind.InvalidArgument})
+Errors: Error 18-22: Name isn't valid. 'Void' isn't recognized.|Error 0-23: Invalid argument 'Void'. Expected valid type name or inline type expression.
 
 >> ParseJSON("{""a"": 5}", Type({a: Number}), "Hello")
 Errors: Error 0-51: Invalid number of arguments: received 3, expected 2.
 
 >> ParseJSON("true", None)
-Errors: Error 18-22: Unsupported type 'ObjNull' in type argument.
+Errors: Error 18-22: Name isn't valid. 'None' isn't recognized.|Error 0-23: Invalid argument 'None'. Expected valid type name or inline type expression.
 
 >> ParseJSON("null", None)
-Errors: Error 18-22: Unsupported type 'ObjNull' in type argument.
+Errors: Error 18-22: Name isn't valid. 'None' isn't recognized.|Error 0-23: Invalid argument 'None'. Expected valid type name or inline type expression.
 
 >> ParseJSON("{}", Type({a: Text, b: [Color]}))
 Errors: Error 20-21: Unsupported type 'Color' in type argument.

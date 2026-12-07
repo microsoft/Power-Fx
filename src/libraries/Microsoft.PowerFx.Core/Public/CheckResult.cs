@@ -9,7 +9,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.PowerFx.Core.Binding;
 using Microsoft.PowerFx.Core.IR;
-using Microsoft.PowerFx.Core.IR.Nodes;
 using Microsoft.PowerFx.Core.Localization;
 using Microsoft.PowerFx.Core.Logging;
 using Microsoft.PowerFx.Core.Public;
@@ -767,8 +766,8 @@ namespace Microsoft.PowerFx
     // for error reporting. 
     internal interface IOperationStatus
     {
-        public IEnumerable<ExpressionError> Errors { get; }
+        IEnumerable<ExpressionError> Errors { get; }
 
-        public bool IsSuccess { get; }
+        bool IsSuccess { get; }
     }
 }

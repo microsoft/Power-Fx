@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
-using Microsoft.CodeAnalysis;
 using Microsoft.PowerFx.Core.App;
 using Microsoft.PowerFx.Core.App.Controls;
 using Microsoft.PowerFx.Core.App.ErrorContainers;
@@ -26,6 +25,7 @@ using Microsoft.PowerFx.Core.Utils;
 using Microsoft.PowerFx.Syntax;
 using Microsoft.PowerFx.Types;
 using static Microsoft.PowerFx.Core.Localization.TexlStrings;
+using Attribute = Microsoft.PowerFx.Core.Parser.Attribute;
 using CallNode = Microsoft.PowerFx.Syntax.CallNode;
 
 namespace Microsoft.PowerFx.Core.Functions
@@ -40,6 +40,10 @@ namespace Microsoft.PowerFx.Core.Functions
         private readonly bool _isImperative;
         private readonly IEnumerable<UDFArg> _args;
         private TexlBinding _binding;
+        private readonly IdentToken _returnTypeName;
+        private readonly IReadOnlyList<Attribute> _attributes;
+
+        internal IReadOnlyList<Attribute> Attributes => _attributes;
 
         public override bool IsAsync => _binding.IsAsync(UdfBody);
 
@@ -64,6 +68,14 @@ namespace Microsoft.PowerFx.Core.Functions
             return false;
         }
 
+        public override bool SupportsPaging(CallNode callNode, TexlBinding binding)
+        {
+            Contracts.AssertValue(callNode);
+            Contracts.AssertValue(binding);
+
+            return _binding.IsPageable(_binding.Top);
+        }
+
         public override bool SupportsParamCoercion => true;
 
         public override bool HasPreciseErrors => true;
@@ -75,6 +87,18 @@ namespace Microsoft.PowerFx.Core.Functions
         public override bool IsSelfContained => !_isImperative;
 
         public TexlBinding Binding => _binding;
+
+        internal IReadOnlyList<NamedFormulaType> GetPublicParameters()
+        {
+            var result = new List<NamedFormulaType>();
+            foreach (var arg in _args.OrderBy(a => a.ArgIndex))
+            {
+                var formulaType = FormulaType.Build(ParamTypes[arg.ArgIndex]);
+                result.Add(new NamedFormulaType(arg.NameIdent.Name.Value, formulaType));
+            }
+
+            return result;
+        }
 
         public bool TryGetExternalDataSource(out IExternalDataSource dataSource)
         {
@@ -98,8 +122,8 @@ namespace Microsoft.PowerFx.Core.Functions
             for (int i = 0; i < argTypes.Length; i++)
             {
                 if ((argTypes[i].IsTableNonObjNull || argTypes[i].IsRecordNonObjNull) &&
-                    !ParamTypes[i].Accepts(argTypes[i], out var schemaDiff, out _, exact: true, useLegacyDateTimeAccepts: false, usePowerFxV1CompatibilityRules: context.Features.PowerFxV1CompatibilityRules, restrictiveAggregateTypes: true) &&
-                    !argTypes[i].CoercesTo(ParamTypes[i], aggregateCoercion: true, isTopLevelCoercion: false, features: context.Features, restrictiveAggregateTypes: true))
+                    !ParamTypes[i].Accepts(argTypes[i], exact: true, useLegacyDateTimeAccepts: false, usePowerFxV1CompatibilityRules: context.Features.PowerFxV1CompatibilityRules, restrictiveAggregateTypes: true) &&
+                    !argTypes[i].CoercesTo(ParamTypes[i], out _, out _, out var schemaDiff, out _,  aggregateCoercion: true, isTopLevelCoercion: false, features: context.Features, restrictiveAggregateTypes: true))
                 {
                     errors.EnsureError(DocumentErrorSeverity.Severe, args[i], TexlStrings.ErrBadSchema_AdditionalField, ParamTypes[i].GetKindString(), schemaDiff.Key);
 
@@ -119,11 +143,15 @@ namespace Microsoft.PowerFx.Core.Functions
         /// <param name="isImperative"></param>
         /// <param name="args"></param>
         /// <param name="argTypes">Array of argTypes in order.</param>
-        public UserDefinedFunction(string functionName, DType returnType, TexlNode body, bool isImperative, ISet<UDFArg> args, DType[] argTypes)
+        /// <param name="returnTypeName">Name of the type in the decleration, used by error messages.</param>
+        /// <param name="attributes">Attributes applied to this UDF.</param>
+        public UserDefinedFunction(string functionName, DType returnType, TexlNode body, bool isImperative, ISet<UDFArg> args, DType[] argTypes, IdentToken returnTypeName, IReadOnlyList<Attribute> attributes = null)
         : base(DPath.Root, functionName, functionName, SG(functionName), FunctionCategories.UserDefined, returnType, 0, args.Count, args.Count, argTypes)
         {
             this._args = args;
             this._isImperative = isImperative;
+            this._returnTypeName = returnTypeName;
+            this._attributes = attributes ?? Array.Empty<Attribute>();
 
             this.UdfBody = body;
         }
@@ -183,12 +211,17 @@ namespace Microsoft.PowerFx.Core.Functions
                 throw new InvalidOperationException($"Body should only get bound once: {this.Name}");
             }
 
-            bindingConfig = bindingConfig ?? new BindingConfig(this._isImperative, userDefinitionsMode: true);
-            _binding = TexlBinding.Run(documentBinderGlue, UdfBody, UserDefinitionsNameResolver.Create(nameResolver, _args, ParamTypes), bindingConfig, features: features, rule: rule, updateDisplayNames: updateDisplayNames);
+            bindingConfig = bindingConfig == null ? new BindingConfig(this._isImperative, userDefinitionsMode: true) : bindingConfig.Clone(allowsSideEffects: this._isImperative);
+            _binding = TexlBinding.Run(documentBinderGlue, UdfBody, GetUDFNameResolver(nameResolver), bindingConfig, features: features, rule: rule, updateDisplayNames: updateDisplayNames);
 
             CheckTypesOnDeclaration(_binding.CheckTypesContext, _binding.ResultType, _binding);
 
             return _binding;
+        }
+
+        internal INameResolver GetUDFNameResolver(INameResolver resolver)
+        {
+            return UserDefinitionsNameResolver.Create(resolver, _args, ParamTypes);
         }
 
         /// <summary>
@@ -201,15 +234,15 @@ namespace Microsoft.PowerFx.Core.Functions
             Contracts.AssertValue(binding);
 
             if (!ReturnType.Accepts(
-                actualBodyReturnType, 
+                actualBodyReturnType,
                 out var schemaDiff,
                 out var diffType,
-                exact: true, 
+                exact: true,
                 useLegacyDateTimeAccepts: false,
                 usePowerFxV1CompatibilityRules: context.Features.PowerFxV1CompatibilityRules,
                 restrictiveAggregateTypes: true))
             {
-                if (actualBodyReturnType.CoercesTo(ReturnType, true, false, context.Features, restrictiveAggregateTypes: true))
+                if (actualBodyReturnType.CoercesTo(ReturnType, out var _, out var _, out var coerceSchemaDiff, out var _, aggregateCoercion: true, isTopLevelCoercion: false, features: context.Features, restrictiveAggregateTypes: true))
                 {
                     _binding.SetCoercedType(binding.Top, ReturnType);
                 }
@@ -219,22 +252,31 @@ namespace Microsoft.PowerFx.Core.Functions
 
                     if ((ReturnType.IsTable && actualBodyReturnType.IsTable) || (ReturnType.IsRecord && actualBodyReturnType.IsRecord))
                     {
-                        AddAggregateTypeErrors(binding.ErrorContainer, node, ReturnType, schemaDiff, diffType);
+                        AddAggregateTypeErrors(binding.ErrorContainer, node, ReturnType, schemaDiff, diffType, coerceSchemaDiff);
                         return;
                     }
 
-                    binding.ErrorContainer.EnsureError(DocumentErrorSeverity.Severe, node, TexlStrings.ErrUDF_ReturnTypeDoesNotMatch, ReturnType.GetKindString(), actualBodyReturnType.GetKindString());
+                    binding.ErrorContainer.EnsureError(DocumentErrorSeverity.Severe, node, TexlStrings.ErrUDF_ReturnTypeDoesNotMatch, _returnTypeName?.Name ?? ReturnType.GetKindString(), actualBodyReturnType.GetKindString());
                 }
             }
         }
 
-        private void AddAggregateTypeErrors(IErrorContainer errors, TexlNode node, DType nodeType, KeyValuePair<string, DType> schemaDifference, DType schemaDifferenceType)
+        private void AddAggregateTypeErrors(IErrorContainer errors, TexlNode node, DType nodeType, KeyValuePair<string, DType> schemaDifference, DType schemaDifferenceType, KeyValuePair<string, DType> coerceSchemaDifference)
         {
             Contracts.AssertValue(node);
             Contracts.AssertValid(nodeType);
 
-            if (schemaDifferenceType.IsValid)
+            if (coerceSchemaDifference.Value == DType.Unknown)
             {
+                errors.EnsureError(
+                    DocumentErrorSeverity.Severe,
+                    node,
+                    TexlStrings.ErrUDF_ReturnTypeSchemaAdditionalFields,
+                    nodeType.GetKindString(),
+                    coerceSchemaDifference.Key);
+            }
+            else
+            { 
                 errors.EnsureError(
                     DocumentErrorSeverity.Severe,
                     node,
@@ -242,15 +284,6 @@ namespace Microsoft.PowerFx.Core.Functions
                     schemaDifference.Key,
                     schemaDifference.Value.GetKindString(),
                     schemaDifferenceType.GetKindString());
-            }
-            else
-            {
-                errors.EnsureError(
-                    DocumentErrorSeverity.Severe,
-                    node,
-                    TexlStrings.ErrUDF_ReturnTypeSchemaAdditionalFields,
-                    nodeType.GetKindString(),
-                    schemaDifference.Key);
             }
         }
 
@@ -285,7 +318,7 @@ namespace Microsoft.PowerFx.Core.Functions
                 throw new ArgumentNullException(nameof(binderGlue));
             }
 
-            var func = new UserDefinedFunction(Name, ReturnType, UdfBody, _isImperative, new HashSet<UDFArg>(_args), ParamTypes);
+            var func = new UserDefinedFunction(Name, ReturnType, UdfBody, _isImperative, new HashSet<UDFArg>(_args), ParamTypes, _returnTypeName, _attributes);
             binding = func.BindBody(nameResolver, binderGlue, bindingConfig, features, rule, updateDisplayNames);
 
             return func;
@@ -338,24 +371,83 @@ namespace Microsoft.PowerFx.Core.Functions
                 }
 
                 var parametersOk = CheckParameters(udf.Args, errors, nameResolver, out var parameterTypes);
-                var returnTypeOk = CheckReturnType(udf.ReturnType, errors, nameResolver, out var returnType);
+                var returnTypeOk = CheckReturnType(udf.ReturnType, errors, nameResolver, udf.IsImperative, out var returnType);
                 if (!parametersOk || !returnTypeOk)
                 {
                     continue;
                 }
 
-                if (nameResolver.Functions.WithName(udfName).Any())
+                if (nameResolver.Functions.WithName(udfName).Any(udf => udf is UserDefinedFunction))
+                {
+                    errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_FunctionAlreadyDefined, udfName));
+                    continue;
+                }
+                else if (nameResolver.Functions.WithName(udfName).Any())
                 {
                     errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Warning, TexlStrings.WrnUDF_ShadowingBuiltInFunction, udfName));
                 }
 
-                var func = new UserDefinedFunction(udfName.Value, returnType, udf.Body, udf.IsImperative, udf.Args, parameterTypes);
+                var func = new UserDefinedFunction(udfName.Value, returnType, udf.Body, udf.IsImperative, udf.Args, parameterTypes, udf.ReturnType, udf.Attributes);
 
                 texlFunctionSet.Add(func);
                 userDefinedFunctions.Add(func);
             }
 
             return userDefinedFunctions;
+        }
+
+        /// <summary>
+        /// Helper to create parial UserDefinedFunctions for Intellisense.
+        /// </summary>
+        /// <param name="udf">Parsed UDFs to be converted into UserDefinedFunction.</param>
+        /// <param name="nameResolver">NameResolver to resolve type names.</param>
+        /// <param name="errors">Errors when creating functions.</param>
+        /// <returns>IEnumerable of UserDefinedFunction.</returns>
+        internal static UserDefinedFunction CreatePartialFunction(UDF udf, INameResolver nameResolver, out List<TexlError> errors)
+        {
+            Contracts.AssertValue(udf);
+
+            var texlFunctionSet = new TexlFunctionSet();
+            errors = new List<TexlError>();
+
+            var udfName = udf.Ident.Name;
+            if (texlFunctionSet.AnyWithName(udfName))
+            {
+                errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_FunctionAlreadyDefined, udfName));
+            }
+            else if (_restrictedUDFNames.Contains(udfName) ||
+                nameResolver.Functions.WithName(udfName).Any(func => func.IsRestrictedUDFName))
+            {
+                errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_FunctionNameRestricted, udfName));
+            }
+
+            if (udf.Args.Count > MaxParameterCount)
+            {
+                errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_TooManyParameters, udfName, MaxParameterCount));
+            }
+
+            var parametersOk = CheckParameters(udf.Args, errors, nameResolver, out var parameterTypes);
+            var returnTypeOk = CheckReturnType(udf.ReturnType, errors, nameResolver, udf.IsImperative, out var returnType);
+
+            if (!returnTypeOk)
+            {
+                returnType = DType.Unknown;
+            }
+
+            if (nameResolver.Functions.WithName(udfName).Any(udf => udf is UserDefinedFunction))
+            {
+                errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_FunctionAlreadyDefined, udfName));
+            }
+            else if (nameResolver.Functions.WithName(udfName).Any())
+            {
+                errors.Add(new TexlError(udf.Ident, DocumentErrorSeverity.Warning, TexlStrings.WrnUDF_ShadowingBuiltInFunction, udfName));
+            }
+
+            var dummyref = 0;
+            var udfBody = udf.Body ?? new PowerFx.Syntax.ErrorNode(ref dummyref, new CommentToken("dummy token", new Span(0, 0)), "dummy error");
+            var func = new UserDefinedFunction(udfName.Value, returnType, udfBody, udf.IsImperative, udf.Args, parameterTypes, udf.ReturnType, udf.Attributes);
+
+            return func;
         }
 
         private static bool CheckParameters(ISet<UDFArg> args, List<TexlError> errors, INameResolver nameResolver, out DType[] parameterTypes)
@@ -372,6 +464,7 @@ namespace Microsoft.PowerFx.Core.Functions
 
             foreach (var arg in args)
             {
+                parameterTypes[arg.ArgIndex] = DType.Unknown;
                 if (argsAlreadySeen.Contains(arg.NameIdent.Name))
                 {
                     errors.Add(new TexlError(arg.NameIdent, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_DuplicateParameter, arg.NameIdent.Name));
@@ -381,21 +474,23 @@ namespace Microsoft.PowerFx.Core.Functions
                 {
                     argsAlreadySeen.Add(arg.NameIdent.Name);
 
-                    if (!nameResolver.LookupType(arg.TypeIdent.Name, out var parameterType))
+                    if (arg.TypeIdent != null)
                     {
-                        errors.Add(new TexlError(arg.TypeIdent, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_UnknownType, arg.TypeIdent.Name));
-                        isParamCheckSuccessful = false;
-                    }
-                    else if (IsRestrictedType(parameterType, UserDefinitions.RestrictedParameterTypes))
-                    {
-                        errors.Add(new TexlError(arg.TypeIdent, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_InvalidParamType, arg.TypeIdent.Name));
-                        isParamCheckSuccessful = false;
+                        if (!nameResolver.LookupType(arg.TypeIdent.Name, out var parameterType))
+                        {
+                            errors.Add(new TexlError(arg.TypeIdent, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_UnknownType, arg.TypeIdent.Name));
+                            isParamCheckSuccessful = false;
+                        }
+                        else
+                        {
+                            Contracts.Assert(arg.ArgIndex >= 0);
+                            Contracts.Assert(arg.ArgIndex < args.Count);
+                            parameterTypes[arg.ArgIndex] = parameterType._type;
+                        }
                     }
                     else
                     {
-                        Contracts.Assert(arg.ArgIndex >= 0);
-                        Contracts.Assert(arg.ArgIndex < args.Count);
-                        parameterTypes[arg.ArgIndex] = parameterType._type;
+                        isParamCheckSuccessful = false;
                     }
                 }
             }
@@ -403,18 +498,31 @@ namespace Microsoft.PowerFx.Core.Functions
             return isParamCheckSuccessful;
         }
 
-        private static bool CheckReturnType(IdentToken returnTypeToken, List<TexlError> errors, INameResolver nameResolver, out DType returnType)
+        private static bool CheckReturnType(IdentToken returnTypeToken, List<TexlError> errors, INameResolver nameResolver, bool isImperative, out DType returnType)
         {
-            if (!nameResolver.LookupType(returnTypeToken.Name, out var returnTypeFormulaType))
+            if (returnTypeToken == null)
             {
-                errors.Add(new TexlError(returnTypeToken, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_UnknownType, returnTypeToken.Name));
-                returnType = DType.Invalid;
+                returnType = DType.Unknown;
                 return false;
             }
-            
-            if (IsRestrictedType(returnTypeFormulaType, UserDefinitions.RestrictedTypes))
+
+            if (!nameResolver.LookupType(returnTypeToken.Name, out var returnTypeFormulaType))
             {
-                errors.Add(new TexlError(returnTypeToken, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_InvalidReturnType, returnTypeToken.Name));
+                // only the return type from a UDF can be a void type, it is not valid in other type contexts
+                if (returnTypeToken.Name == BuiltInTypeNames.Void)
+                {
+                    if (!isImperative)
+                    {
+                        errors.Add(new TexlError(returnTypeToken, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_NonImperativeVoidType));
+                        returnType = DType.Invalid;
+                        return false;
+                    }
+
+                    returnType = FormulaType.Void._type;
+                    return true;
+                }
+
+                errors.Add(new TexlError(returnTypeToken, DocumentErrorSeverity.Severe, TexlStrings.ErrUDF_UnknownType, returnTypeToken.Name));
                 returnType = DType.Invalid;
                 return false;
             }
@@ -452,11 +560,12 @@ namespace Microsoft.PowerFx.Core.Functions
             Contracts.AssertValue(targetUDF);
 
             if (Name != targetUDF.Name ||
-                UdfBody.GetCompleteSpan().GetFragment(definitionsScript) != targetUDFbody || 
+                UdfBody.GetCompleteSpan().GetFragment(definitionsScript) != targetUDFbody ||
                 _args.Count() != targetUDF._args.Count() ||
                 ReturnType.AssociatedDataSources.SetEquals(targetUDF.ReturnType.AssociatedDataSources) == false ||
                 ReturnType != targetUDF.ReturnType ||
-                _isImperative != targetUDF._isImperative)
+                _isImperative != targetUDF._isImperative ||
+                !AttributesEqual(_attributes, targetUDF._attributes))
             {
                 return false;
             }
@@ -470,6 +579,40 @@ namespace Microsoft.PowerFx.Core.Functions
                     argInfo.Name != arg.NameIdent.Name || 
                     argInfo.Item2.AssociatedDataSources.SetEquals(targetUDF.ParamTypes[arg.ArgIndex].AssociatedDataSources) == false ||
                     argInfo.Item2 != targetUDF.ParamTypes[arg.ArgIndex])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool AttributesEqual(IReadOnlyList<Attribute> a, IReadOnlyList<Attribute> b)
+        {
+            if (a.Count != b.Count)
+            {
+                return false;
+            }
+
+            var matched = new bool[b.Count];
+
+            for (var i = 0; i < a.Count; i++)
+            {
+                var found = false;
+
+                for (var j = 0; j < b.Count; j++)
+                {
+                    if (!matched[j] &&
+                        a[i].Name.Name == b[j].Name.Name &&
+                        a[i].Arguments.SequenceEqual(b[j].Arguments))
+                    {
+                        matched[j] = true;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
                 {
                     return false;
                 }

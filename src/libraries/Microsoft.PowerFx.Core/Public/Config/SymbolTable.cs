@@ -40,6 +40,8 @@ namespace Microsoft.PowerFx
 
         private readonly IDictionary<DName, FormulaType> _namedTypes = new Dictionary<DName, FormulaType>();
 
+        private readonly Dictionary<string, IAttributeDefinition> _knownAttributes = new Dictionary<string, IAttributeDefinition>(StringComparer.Ordinal);
+
         private DisplayNameProvider _environmentSymbolDisplayNameProvider = new SingleSourceDisplayNameProvider();
 
         IEnumerable<KeyValuePair<string, NameLookupInfo>> IGlobalSymbolNameResolver.GlobalSymbols => _variables;
@@ -212,6 +214,15 @@ namespace Microsoft.PowerFx
             _variables.Add(name, info); // can't exist
         }
 
+        internal static ParserOptions GetUDFParserOptions(CultureInfo culture, bool allowSideEffects)
+        {
+            return new ParserOptions()
+            {
+                AllowsSideEffects = allowSideEffects,
+                Culture = culture ?? CultureInfo.InvariantCulture,
+            };
+        }
+
         /// <summary>
         /// Adds user defined functions in the script.
         /// </summary>
@@ -220,23 +231,13 @@ namespace Microsoft.PowerFx
         /// <param name="symbolTable">Extra symbols to bind UDF. Commonly coming from Engine.</param>
         /// <param name="extraSymbolTable">Additional symbols to bind UDF.</param>
         /// <param name="allowSideEffects">Allow for curly brace parsing.</param>
-        internal DefinitionsCheckResult AddUserDefinedFunction(string script, CultureInfo parseCulture = null, ReadOnlySymbolTable symbolTable = null, ReadOnlySymbolTable extraSymbolTable = null, bool allowSideEffects = false)
+        /// <param name="features">Features in effect for processing the body of the UDF.</param>
+        internal DefinitionsCheckResult AddUserDefinedFunction(string script, CultureInfo parseCulture = null, ReadOnlySymbolTable symbolTable = null, ReadOnlySymbolTable extraSymbolTable = null, bool allowSideEffects = false, Features features = null)
         {
-            // Phase 1: Side affects are not allowed.
-            // Phase 2: Introduces side effects and parsing of function bodies.
-            var options = new ParserOptions() 
-            { 
-                AllowsSideEffects = allowSideEffects, 
-                Culture = parseCulture ?? CultureInfo.InvariantCulture,
-            };
+            var composedSymbolTable = ReadOnlySymbolTable.Compose(this, symbolTable, extraSymbolTable);
+            var checkResult = GetDefinitionsCheckResult(script, parseCulture, composedSymbolTable, allowSideEffects, features);
 
-            var composedSymbols = Compose(this, symbolTable, extraSymbolTable);
-
-            var checkResult = new DefinitionsCheckResult();
-
-            var udfs = checkResult.SetText(script, options)
-                .SetBindingInfo(composedSymbols)
-                .ApplyCreateUserDefinedFunctions();
+            var udfs = checkResult.ApplyCreateUserDefinedFunctions();
 
             Contracts.AssertValue(udfs);
 
@@ -246,6 +247,14 @@ namespace Microsoft.PowerFx
             }
 
             return checkResult;
+        }
+
+        internal static DefinitionsCheckResult GetDefinitionsCheckResult(string script, CultureInfo parseCulture = null, ReadOnlySymbolTable symbolTable = null, bool allowSideEffects = false, Features features = null)
+        {
+            var options = GetUDFParserOptions(parseCulture, allowSideEffects);
+            var checkResult = new DefinitionsCheckResult(features);
+            return checkResult.SetText(script, options)
+                .SetBindingInfo(symbolTable);
         }
 
         /// <summary>
@@ -418,6 +427,15 @@ namespace Microsoft.PowerFx
         }
 
         /// <summary>
+        /// Names that are always illegal in the symbol table as a type, even if they aren't reserved words.
+        /// </summary>
+        private static readonly IReadOnlyList<string> _illegalTypeNames = new List<string>
+        {
+            BuiltInTypeNames.Void.Value,
+            BuiltInTypeNames.Blank_None.Value,
+        };
+
+        /// <summary>
         /// Adds a named type that can be referenced in expression.
         /// </summary>
         /// <param name="typeName">Name of the type to be added into Symbol table.</param>
@@ -431,6 +449,11 @@ namespace Microsoft.PowerFx
 
             using var guard = _guard.Enter(); // Region is single threaded.
             Inc();
+
+            if (_illegalTypeNames.Contains(typeName))
+            {
+                throw new InvalidOperationException($"{typeName} is an illegal type name.");
+            }
 
             if (_namedTypes.ContainsKey(typeName))
             {
@@ -449,6 +472,11 @@ namespace Microsoft.PowerFx
 
             foreach (var type in types)
             {
+                if (_illegalTypeNames.Contains(type.Key))
+                {
+                    throw new InvalidOperationException($"{type.Key} is an illegal type name.");
+                }
+
                 if (_namedTypes.ContainsKey(type.Key))
                 {
                     throw new InvalidOperationException($"{type.Key} is already defined.");
@@ -459,18 +487,48 @@ namespace Microsoft.PowerFx
         }
 
         /// <summary>
-        /// Helper to create a symbol table with primitive types.
+        /// Registers a known attribute definition for validation.
         /// </summary>
-        /// <returns>SymbolTable with primitive types.</returns>
-        public static SymbolTable WithPrimitiveTypes()
+        /// <param name="attributeDefinition">The attribute definition to register.</param>
+        internal void AddAttribute(IAttributeDefinition attributeDefinition)
+        {
+            Contracts.AssertValue(attributeDefinition);
+
+            using var guard = _guard.Enter(); // Region is single threaded.
+            Inc();
+
+            if (_knownAttributes.ContainsKey(attributeDefinition.Name))
+            {
+                throw new InvalidOperationException($"Attribute '{attributeDefinition.Name}' is already defined.");
+            }
+
+            _knownAttributes.Add(attributeDefinition.Name, attributeDefinition);
+        }
+
+        internal override bool TryGetAttributeDefinition(string name, out IAttributeDefinition definition)
+        {
+            return _knownAttributes.TryGetValue(name, out definition);
+        }
+
+        /// <summary>
+        /// Helper to create a symbol table with named types.
+        /// </summary>
+        /// <returns>SymbolTable with named types.</returns>
+        public static SymbolTable WithNamedTypes(Dictionary<DName, FormulaType> namedTypes)
         {
             var s = new SymbolTable
             {
-                DebugName = $"SymbolTable with PrimitiveTypes"
+                DebugName = $"SymbolTable with NamedTypes"
             };
 
-            s.AddTypes(FormulaType.PrimitiveTypes);
+            s.AddTypes(namedTypes);
             return s;
+        }
+
+        [Obsolete("Use WithNamedTypes instead and pass in the list of named types.")]
+        public static SymbolTable WithPrimitiveTypes()
+        {
+            throw new System.NotImplementedException("Deprecated, use WithNamedTypes instead and pass in the list of named types.");
         }
 
         bool INameResolver.LookupType(DName name, out FormulaType fType)

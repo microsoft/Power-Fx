@@ -228,49 +228,96 @@ namespace Microsoft.PowerFx.Core.Parser
             return new TypeLiteralNode(ref _idNext, parenOpen, expr, new SourceList(sourceList));
         }
 
-        private PartialAttribute MaybeParseAttribute()
+        private IReadOnlyList<Attribute> MaybeParseAttributes(List<Attribute> incompleteAttributes)
         {
-            if (_curs.TidCur != TokKind.BracketOpen)
-            {
-                return null;
-            }
+            var attributes = new List<Attribute>();
 
-            _curs.TokMove();
-            ParseTrivia();
-
-            var attributeName = TokEat(TokKind.Ident);
-            if (attributeName == null)
+            while (_curs.TidCur == TokKind.BracketOpen)
             {
-                CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingValue);
+                var openBracket = _curs.TokCur;
                 _curs.TokMove();
-                return null;
+                ParseTrivia();
+
+                var annotationName = TokEat(TokKind.Ident);
+                if (annotationName == null)
+                {
+                    CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingValue);
+                    _curs.TokMove();
+                    break;
+                }
+
+                ParseTrivia();
+
+                var argumentTokens = new List<Token>();
+                Token openParen = null;
+                Token closeParen = null;
+
+                if (_curs.TidCur == TokKind.ParenOpen)
+                {
+                    openParen = _curs.TokCur;
+                    _curs.TokMove();
+                    ParseTrivia();
+
+                    while (_curs.TidCur == TokKind.StrLit || _curs.TidCur == TokKind.Ident)
+                    {
+                        argumentTokens.Add(_curs.TokCur);
+                        _curs.TokMove();
+                        ParseTrivia();
+
+                        if (_curs.TidCur == TokKind.Comma)
+                        {
+                            _curs.TokMove();
+                            ParseTrivia();
+                            if (!CanConsumeAttributeArgumentAfterComma())
+                            {
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    closeParen = TokEat(TokKind.ParenClose);
+                    ParseTrivia();
+                }
+
+                var closeBracket = TokEat(TokKind.BracketClose);
+                ParseTrivia();
+
+                var attribute = new Attribute(annotationName.As<IdentToken>(), argumentTokens, openBracket, openParen, closeParen, closeBracket);
+                attributes.Add(attribute);
+
+                if (closeBracket == null)
+                {
+                    PreserveIncompleteAttributes(attributes, incompleteAttributes);
+                    attributes.Clear();
+                    break;
+                }
             }
 
-            ParseTrivia();
+            return attributes;
+        }
 
-            // For this prototype, the attribute op can be an ident, And or Or. 
-            // Definitely not the long term impl here, but works for now.
-            Token attributeOp;
-            if (_curs.TokCur.Kind == TokKind.Ident ||
-                _curs.TokCur.Kind == TokKind.KeyAnd ||
-                _curs.TokCur.Kind == TokKind.KeyOr)
+        private bool CanConsumeAttributeArgumentAfterComma()
+        {
+            if (_curs.TidCur != TokKind.StrLit && _curs.TidCur != TokKind.Ident)
             {
-                attributeOp = _curs.TokCur;
-                _curs.TokMove();
+                return false;
             }
-            else
+
+            var nextToken = _curs.TidPeek(PeekSkipTrivia(1));
+            return nextToken == TokKind.Comma ||
+                nextToken == TokKind.ParenClose;
+        }
+
+        private static void PreserveIncompleteAttributes(IReadOnlyList<Attribute> attributes, List<Attribute> incompleteAttributes)
+        {
+            if (attributes != null && attributes.Count > 0)
             {
-                // Use TokEat here to post an error that we expected an ident.
-                TokEat(TokKind.Ident, addError: true);
-                _curs.TokMove();
-                return null;
+                incompleteAttributes.AddRange(attributes);
             }
-
-            ParseTrivia();
-            TokEat(TokKind.BracketClose);
-            ParseTrivia();
-
-            return new PartialAttribute(attributeName.As<IdentToken>(), attributeOp);
         }
 
         private ParseUserDefinitionResult ParseUDFsAndNamedFormulas(string script, ParserOptions parserOptions)
@@ -278,24 +325,39 @@ namespace Microsoft.PowerFx.Core.Parser
             var udfs = new List<UDF>();
             var namedFormulas = new List<NamedFormula>();
             var definedTypes = new List<DefinedType>();
+            var definitionsLikely = false;
 
             var userDefinitionSourceInfos = new List<UserDefinitionSourceInfo>();
             var definitionBeforeTrivia = new List<ITexlSource>();
             var declarationStart = 0;
             var index = 0;
+
+            // Attributes that were parsed but never attached to a definition because the
+            // attribute group is incomplete, or no UDF or named-formula name followed them.
+            // Preserving them lets IntelliSense offer attribute/argument suggestions even
+            // though the statement is not yet a complete definition.
+            var incompleteAttributes = new List<Attribute>();
+
+            // Trivia after the last terminating semicolon; captured so FormatUserDefinitions
+            // can emit trailing comments (issue #2997). Overwritten on each iteration so only
+            // the final post-semicolon ParseTrivia survives — by construction that is the
+            // trivia between the last ";" and EOF.
+            ITexlSource trailingTrivia = null;
+
             ParseTrivia();
 
             while (_curs.TokCur.Kind != TokKind.Eof)
             {
-                PartialAttribute attribute = null;
+                IReadOnlyList<Attribute> attributes = null;
                 if (_flagsMode.Peek().HasFlag(Flags.AllowAttributes))
                 {
-                    attribute = MaybeParseAttribute();
+                    attributes = MaybeParseAttributes(incompleteAttributes);
                 }
 
                 var thisIdentifier = TokEat(TokKind.Ident);
                 if (thisIdentifier == null)
                 {
+                    PreserveIncompleteAttributes(attributes, incompleteAttributes);
                     CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingValue);
                     _curs.TokMove();
                     continue;
@@ -306,37 +368,33 @@ namespace Microsoft.PowerFx.Core.Parser
 
                 if (_curs.TidCur == TokKind.Semicolon)
                 {
+                    PreserveIncompleteAttributes(attributes, incompleteAttributes);
                     CreateError(thisIdentifier, TexlStrings.ErrNamedFormula_MissingValue);
                     _curs.TokMove();
                     continue;
                 }
 
-                if (_curs.TidCur == TokKind.ColonEqual && _features.IsUserDefinedTypesEnabled)
+                if (_curs.TidCur == TokKind.ColonEqual)
                 {
                     var declaration = script.Substring(declarationStart, _curs.TokCur.Span.Min - declarationStart);
                     _curs.TokMove();
                     definitionBeforeTrivia.Add(ParseTrivia());
+                    definitionsLikely = true;
 
-                    if (_curs.TidCur == TokKind.Semicolon)
+                    if (_curs.TidCur == TokKind.Semicolon || _curs.TidCur == TokKind.Eof)
                     {
+                        PreserveIncompleteAttributes(attributes, incompleteAttributes);
                         CreateError(thisIdentifier, TexlStrings.ErrNamedType_MissingTypeExpression);
                     }
 
                     // Extract expression
-                    while (_curs.TidCur != TokKind.Semicolon)
+                    while (_curs.TidCur != TokKind.Semicolon && _curs.TidCur != TokKind.Eof)
                     {
-                        // Check if we're at EOF before a semicolon is found
-                        if (_curs.TidCur == TokKind.Eof)
-                        {
-                            CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingSemicolon);
-                            break;
-                        }
-
                         // Parse expression
                         definitionBeforeTrivia.Add(ParseTrivia());
                         var result = ParseExpr(Precedence.None);
 
-                        if (result is TypeLiteralNode typeLiteralNode)
+                        if (result is TypeLiteralNode typeLiteralNode && _features.IsUserDefinedTypesEnabled)
                         {
                             definedTypes.Add(new DefinedType(thisIdentifier.As<IdentToken>(), typeLiteralNode, typeLiteralNode.IsValid(out var _)));
                             userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.DefinedType, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
@@ -347,7 +405,9 @@ namespace Microsoft.PowerFx.Core.Parser
                         }
                         else
                         {
-                            CreateError(_curs.TokCur, TexlStrings.ErrNamedType_MissingTypeExpression);
+                            namedFormulas.Add(new NamedFormula(thisIdentifier.As<IdentToken>(), new Formula(result.GetCompleteSpan().GetFragment(script), result), _startingIndex, colonEqual: true, attributes));
+                            userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.NamedFormula, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
+                            definitionBeforeTrivia = new List<ITexlSource>();
                         }
 
                         // If the result was an error, keep moving cursor until end of named type expression
@@ -362,31 +422,25 @@ namespace Microsoft.PowerFx.Core.Parser
 
                     declarationStart = _curs.TokCur.Span.Lim;
                     _curs.TokMove();
-                    ParseTrivia();
+                    trailingTrivia = ParseTrivia();
                 }
                 else if (_curs.TidCur == TokKind.Equ)
                 {
                     var equalToken = _curs.TokCur;
-                    
+
                     var declaration = script.Substring(declarationStart, _curs.TokCur.Span.Min - declarationStart);
                     _curs.TokMove();
                     definitionBeforeTrivia.Add(ParseTrivia());
 
-                    if (_curs.TidCur == TokKind.Semicolon)
+                    if (_curs.TidCur == TokKind.Semicolon || _curs.TidCur == TokKind.Eof)
                     {
+                        PreserveIncompleteAttributes(attributes, incompleteAttributes);
                         CreateError(thisIdentifier, TexlStrings.ErrNamedFormula_MissingValue);
                     }
 
                     // Extract expression
-                    while (_curs.TidCur != TokKind.Semicolon)
+                    while (_curs.TidCur != TokKind.Semicolon && _curs.TidCur != TokKind.Eof)
                     {
-                        // Check if we're at EOF before a semicolon is found
-                        if (_curs.TidCur == TokKind.Eof)
-                        {
-                            CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingSemicolon);
-                            break;
-                        }
-
                         // Parse expression
                         definitionBeforeTrivia.Add(ParseTrivia());
                         var result = ParseExpr(Precedence.None);
@@ -397,7 +451,15 @@ namespace Microsoft.PowerFx.Core.Parser
                             continue;
                         }
 
-                        namedFormulas.Add(new NamedFormula(thisIdentifier.As<IdentToken>(), new Formula(result.GetCompleteSpan().GetFragment(script), result), _startingIndex, attribute));
+                        if (!parserOptions.AllowEqualOnlyNamedFormulas)
+                        {
+                            CreateError(equalToken, TexlStrings.ErrNamedFormulaColonEqualRequired);
+                            continue;
+                        }
+
+                        definitionsLikely = true;
+
+                        namedFormulas.Add(new NamedFormula(thisIdentifier.As<IdentToken>(), new Formula(result.GetCompleteSpan().GetFragment(script), result), _startingIndex, colonEqual: false, attributes));
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.NamedFormula, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         definitionBeforeTrivia = new List<ITexlSource>();
 
@@ -413,13 +475,13 @@ namespace Microsoft.PowerFx.Core.Parser
 
                     declarationStart = _curs.TokCur.Span.Lim;
                     _curs.TokMove();
-                    ParseTrivia();
+                    trailingTrivia = ParseTrivia();
                 }
                 else if (_curs.TidCur == TokKind.ParenOpen)
                 {
                     if (!ParseUDFArgs(out HashSet<UDFArg> args))
                     {
-                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken: null, returnType: null, new HashSet<UDFArg>(args), body: null, _hasSemicolon, parserOptions.NumberIsFloat, isValid: false));
+                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken: null, returnType: null, new HashSet<UDFArg>(args), body: null, _hasSemicolon, parserOptions.NumberIsFloat, isValid: false, attributes));
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), script.Substring(declarationStart, _curs.TokCur.Span.Min - declarationStart), new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         declarationStart = _curs.TokCur.Span.Min;
                         definitionBeforeTrivia = new List<ITexlSource>();
@@ -431,6 +493,7 @@ namespace Microsoft.PowerFx.Core.Parser
                     var colonToken = TokEat(TokKind.Colon, addError: false);
                     if (colonToken == null)
                     {
+                        PreserveIncompleteAttributes(attributes, incompleteAttributes);
                         CreateError(_curs.TokCur, TexlStrings.ErrUDF_MissingReturnType);
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), script.Substring(declarationStart, _curs.TokCur.Span.Min - declarationStart), new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         _curs.TokMove();
@@ -440,12 +503,13 @@ namespace Microsoft.PowerFx.Core.Parser
                     }
 
                     ParseTrivia();
+                    definitionsLikely = true;
 
                     var returnType = TokEat(TokKind.Ident, addError: false);
                     if (returnType == null)
                     {
                         CreateError(_curs.TokCur, TexlStrings.ErrUDF_MissingReturnType);
-                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType: null, new HashSet<UDFArg>(args), body: null, _hasSemicolon, parserOptions.NumberIsFloat, isValid: false));
+                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType: null, new HashSet<UDFArg>(args), body: null, _hasSemicolon, parserOptions.NumberIsFloat, isValid: false, attributes));
 
                         // Return type not found, move to next user definition
                         MoveToNextUserDefinition();
@@ -481,14 +545,14 @@ namespace Microsoft.PowerFx.Core.Parser
                         if (TokEat(TokKind.CurlyClose) == null)
                         {
                             // Add incomplete UDF as they are needed for intellisense
-                            udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), exp_result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: false));
+                            udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), exp_result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: false, attributes));
                             userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                             break;
                         }
 
                         var bodyParseValid = _errors?.Count == errorCount;
 
-                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), exp_result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: bodyParseValid));
+                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), exp_result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: bodyParseValid, attributes));
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         definitionBeforeTrivia = new List<ITexlSource>();
 
@@ -506,19 +570,9 @@ namespace Microsoft.PowerFx.Core.Parser
 
                         var result = isImperative ? ParseUDFBody(ref definitionBeforeTrivia) : ParseExpr(Precedence.None);
 
-                        // Check if we're at EOF before a semicolon is found
-                        if (_curs.TidCur == TokKind.Eof)
-                        {
-                            // Add incomplete UDF as they are needed for intellisense 
-                            udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: false));
-                            userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
-                            CreateError(_curs.TokCur, TexlStrings.ErrNamedFormula_MissingSemicolon);
-                            break;
-                        }
-
                         var bodyParseValid = _errors?.Count == errorCount;
 
-                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: bodyParseValid));
+                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), result, isImperative: isImperative, parserOptions.NumberIsFloat, isValid: bodyParseValid, attributes));
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), declaration, new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         definitionBeforeTrivia = new List<ITexlSource>();
 
@@ -527,37 +581,50 @@ namespace Microsoft.PowerFx.Core.Parser
                     else
                     {
                         CreateError(_curs.TokCur, TexlStrings.ErrUDF_MissingFunctionBody);
-                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), body: null, false, parserOptions.NumberIsFloat, isValid: false));
+                        udfs.Add(new UDF(thisIdentifier.As<IdentToken>(), colonToken, returnType.As<IdentToken>(), new HashSet<UDFArg>(args), body: null, false, parserOptions.NumberIsFloat, isValid: false, attributes));
                         userDefinitionSourceInfos.Add(new UserDefinitionSourceInfo(index++, UserDefinitionType.UDF, thisIdentifier.As<IdentToken>(), script.Substring(declarationStart), new SourceList(definitionBeforeTrivia), GetExtraTriviaSourceList()));
                         break;
                     }
 
                     ParseTrivia();
 
-                    if (TokEat(TokKind.Semicolon) == null)
+                    if (_curs.TidCur == TokKind.Eof || TokEat(TokKind.Semicolon) == null)
                     {
+                        // If we aren't at the end of the buffer (checked first),
+                        // TokEat will check for a semicolon, and add an error (as a side effect) if it isn't found.
                         break;
                     }
 
-                    definitionBeforeTrivia = new List<ITexlSource>
-                    {
-                        ParseTrivia()
-                    };
+                    trailingTrivia = ParseTrivia();
                 }
                 else
                 {
                     // = or ( expected here
+                    PreserveIncompleteAttributes(attributes, incompleteAttributes);
                     ErrorTid(_curs.TokCur, TokKind.Equ);
                     MoveToNextUserDefinition();
                 }
             }
 
-            return new ParseUserDefinitionResult(namedFormulas, udfs, definedTypes, _errors, _comments, userDefinitionSourceInfos: userDefinitionSourceInfos);
+            return new ParseUserDefinitionResult(namedFormulas, udfs, definedTypes, _errors, _comments, userDefinitionSourceInfos: userDefinitionSourceInfos, definitionsLikely, trailingTrivia: trailingTrivia, incompleteAttributes: incompleteAttributes);
         }
 
         private SourceList GetExtraTriviaSourceList()
         {
-            return _extraTrivia != null ? new SourceList(new List<ITexlSource> { _extraTrivia }) : null;
+            if (_extraTrivia == null)
+            {
+                return null;
+            }
+
+            // Transfer ownership of _extraTrivia into the returned SourceList. The original
+            // caller (UserDefinitionSourceInfo.After) is now the authoritative holder of these
+            // comment/whitespace tokens. Clearing here prevents the next post-semicolon
+            // ParseTrivia() from re-consuming them as trailing trivia (issue #2997).
+            // This matches prior effective semantics: previously the next ParseTrivia would
+            // drain _extraTrivia and then discard the returned sources.
+            var result = new SourceList(new List<ITexlSource> { _extraTrivia });
+            _extraTrivia = null;
+            return result;
         }
 
         // Look ahead to check if the upcoming token sequence is a record
@@ -655,16 +722,29 @@ namespace Microsoft.PowerFx.Core.Parser
             Contracts.AssertValue(script);
             Contracts.AssertValueOrNull(loc);
 
-            var formulaTokens = TokenizeScript(script, loc, flags | Flags.NamedFormulas);
-            var parser = new TexlParser(formulaTokens, flags | Flags.NamedFormulas);
-
-            return parser.ParseFormulas(script);
+            return ParseFormulasScript(script, new ParserOptions() { Culture = loc }, flags);
         }
 
-        private ParseFormulasResult ParseFormulas(string script)
+        public static ParseFormulasResult ParseFormulasScript(string script, ParserOptions parserOptions, Flags flags = Flags.None)
+        {
+            Contracts.AssertValue(script);
+            Contracts.AssertValueOrNull(parserOptions);
+
+            var formulaTokens = TokenizeScript(script, parserOptions?.Culture, flags | Flags.NamedFormulas);
+            var parser = new TexlParser(formulaTokens, flags | Flags.NamedFormulas);
+
+            return parser.ParseFormulas(script, parserOptions);
+        }
+
+        private ParseFormulasResult ParseFormulas(string script, ParserOptions parserOptions)
         {
             var namedFormulas = new List<KeyValuePair<IdentToken, TexlNode>>();
             ParseTrivia();
+
+            if (parserOptions == null)
+            {
+                parserOptions = new ParserOptions();
+            }
 
             while (_curs.TokCur.Kind != TokKind.Eof)
             {
@@ -674,10 +754,18 @@ namespace Microsoft.PowerFx.Core.Parser
                 {
                     ParseTrivia();
 
-                    // Verify "="
-                    var thisEq = TokEat(TokKind.Equ);
-                    if (thisEq != null)
+                    // Verify "=" is allowed if used
+                    if (_curs.TidCur == TokKind.Equ && !parserOptions.AllowEqualOnlyNamedFormulas)
                     {
+                        CreateError(thisIdentifier, TexlStrings.ErrNamedFormulaColonEqualRequired);
+                        _curs.TokMove();
+                        continue;
+                    }
+
+                    // Verify "=" or ":="
+                    if (_curs.TidCur == TokKind.Equ || _curs.TidCur == TokKind.ColonEqual)
+                    {
+                        _curs.TokMove();
                         ParseTrivia();
 
                         if (_curs.TidCur == TokKind.Semicolon)

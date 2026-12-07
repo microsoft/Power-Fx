@@ -462,6 +462,11 @@ namespace Microsoft.PowerFx.Core.Localization
         public static StringGetter ColumnArg1 = (b) => StringResources.Get("ColumnArg1", b);
         public static StringGetter ColumnArg2 = (b) => StringResources.Get("ColumnArg2", b);
 
+        public static StringGetter AboutCopilot = (b) => StringResources.Get("AboutCopilot", b);
+        public static StringGetter CopilotArg1 = (b) => StringResources.Get("CopilotArg1", b);
+        public static StringGetter CopilotArg2 = (b) => StringResources.Get("CopilotArg2", b);
+        public static StringGetter CopilotArg3 = (b) => StringResources.Get("CopilotArg3", b);
+
         public static StringGetter AboutIsType = (b) => StringResources.Get("AboutIsType", b);
         public static StringGetter IsTypeArg1 = (b) => StringResources.Get("IsTypeArg1", b);
         public static StringGetter IsTypeArg2 = (b) => StringResources.Get("IsTypeArg2", b);
@@ -744,6 +749,8 @@ namespace Microsoft.PowerFx.Core.Localization
         public static ErrorResourceKey ErrSetVariableWithRelationshipNotAllowTable = new ErrorResourceKey("ErrSetVariableWithRelationshipNotAllowTable");
         public static ErrorResourceKey ErrSetVariableWithRelationshipNotAllowRecord = new ErrorResourceKey("ErrSetVariableWithRelationshipNotAllowRecord");
         public static ErrorResourceKey ErrDecimalRequiresPowerFxV1 = new ErrorResourceKey("ErrDecimalNeedsPowerFxV1");
+        public static ErrorResourceKey ErrCopilotContextArgumentInvalidType = new ErrorResourceKey("ErrCopilotContextArgumentInvalidType");
+        public static ErrorResourceKey ErrCopilotTypeArgumentInvalidType = new ErrorResourceKey("ErrCopilotTypeArgumentInvalidType");
 
         public static ErrorResourceKey ErrInvalidRegEx = new ErrorResourceKey("ErrInvalidRegEx");
         public static ErrorResourceKey ErrInvalidRegExWithContext = new ErrorResourceKey("ErrInvalidRegExWithContext");
@@ -851,6 +858,7 @@ namespace Microsoft.PowerFx.Core.Localization
         public static ErrorResourceKey ErrUDF_InvalidReturnType = new ErrorResourceKey("ErrUDF_InvalidReturnType");
         public static ErrorResourceKey ErrUDF_InvalidParamType = new ErrorResourceKey("ErrUDF_InvalidParamType");
         public static ErrorResourceKey WrnUDF_ShadowingBuiltInFunction = new ErrorResourceKey("WrnUDF_ShadowingBuiltInFunction");
+        public static ErrorResourceKey ErrUDF_NonImperativeVoidType = new ErrorResourceKey("ErrUDF_NonImperativeVoidType");
 
         public static ErrorResourceKey ErrTypeFunction_InvalidTypeExpression = new ErrorResourceKey("ErrTypeFunction_InvalidTypeExpression");
         public static ErrorResourceKey ErrTypeFunction_UnsupportedUsage = new ErrorResourceKey("ErrTypeFunction_UnsupportedUsage");
@@ -908,6 +916,10 @@ namespace Microsoft.PowerFx.Core.Localization
         public static ErrorResourceKey ErrOperationDoesntMatch = new ErrorResourceKey("ErrOperationDoesntMatch");
         public static ErrorResourceKey ErrUnknownPartialOp = new ErrorResourceKey("ErrUnknownPartialOp");
 
+        public static ErrorResourceKey ErrUnknownAttribute = new ErrorResourceKey("ErrUnknownAttribute");
+        public static ErrorResourceKey ErrAttributeArgCount = new ErrorResourceKey("ErrAttributeArgCount");
+        public static ErrorResourceKey ErrAttributesNotAllowed = new ErrorResourceKey("ErrAttributesNotAllowed");
+
         public static ErrorResourceKey ErrTruncatedArgWarning = new ErrorResourceKey("ErrTruncatedArgWarning");
 
         public static ErrorResourceKey ErrNeedPrimitive = new ErrorResourceKey("ErrNeedPrimitive");
@@ -925,10 +937,13 @@ namespace Microsoft.PowerFx.Core.Localization
 
         public static ErrorResourceKey ErrUserDefinedTypesDisabled = new ErrorResourceKey("ErrUserDefinedTypesDisabled");
         public static ErrorResourceKey ErrUserDefinedTypeIncorrectSyntax = new ErrorResourceKey("ErrUserDefinedTypeIncorrectSyntax");
+        public static ErrorResourceKey ErrNamedFormulaColonEqualRequired = new ErrorResourceKey("ErrNamedFormulaColonEqualRequired");
         public static ErrorResourceKey ErrJoinCantAddRename = new ErrorResourceKey("ErrJoinCantAddRename");
         public static ErrorResourceKey ErrJoinNotPlainJoinTypeEnum = new ErrorResourceKey("ErrJoinNotPlainJoinTypeEnum");
         public static ErrorResourceKey ErrJoinArgIsNotAsNode = new ErrorResourceKey("ErrJoinArgIsNotAsNode");
         public static ErrorResourceKey ErrJoinAtLeastOneRigthRecordField = new ErrorResourceKey("ErrJoinAtLeastOneRigthRecordField");
         public static ErrorResourceKey ErrJoinDottedNameleft = new ErrorResourceKey("ErrJoinDottedNameleft");
+        public static ErrorResourceKey ErrViolatedSimpleConstraintAccess = new ErrorResourceKey("ErrViolatedSimpleConstraintAccess");
+        public static ErrorResourceKey ErrViolatedSimpleConstraintFunction = new ErrorResourceKey("ErrViolatedSimpleConstraintFunction");
     }
 }

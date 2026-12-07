@@ -15,8 +15,6 @@ namespace Microsoft.PowerFx.Core.Tests
 {
     public class UDFHasSameDefinitionTests : PowerFxTest
     {
-        private static readonly ReadOnlySymbolTable _primitiveTypes = ReadOnlySymbolTable.PrimitiveTypesTableInstance;
-
         [Theory]
         [InlineData("Foo(x: Number): Number = Abs(x);", "Foo(x: Number): Number = Abs(x);", true)]
         [InlineData("Foo(x: Number): Void = { Notify(\"Hello\"); };", "Foo(x: Number): Void = { Notify(\"Hello\"); };", true)]
@@ -48,14 +46,33 @@ namespace Microsoft.PowerFx.Core.Tests
 
         // Imperative UDF vs Declarative UDF
         [InlineData("Foo(x: Number): Number = Abs(x);", "Foo(x: Number): Number = {Abs(x)};", false)]
+
+        // test with attributes - same attributes
+        [InlineData("[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", "[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", true)]
+
+        // test with attributes - different attribute names
+        [InlineData("[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", "[Other(\"a\")] Foo(x: Number): Number = Abs(x);", false)]
+
+        // test with attributes - different attribute arguments
+        [InlineData("[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", "[MyAttr(\"b\")] Foo(x: Number): Number = Abs(x);", false)]
+
+        // test with attributes - one has attribute, other doesn't
+        [InlineData("[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", "Foo(x: Number): Number = Abs(x);", false)]
+
+        // test with attributes - different number of attributes
+        [InlineData("[MyAttr(\"a\")] [Other(\"b\")] Foo(x: Number): Number = Abs(x);", "[MyAttr(\"a\")] Foo(x: Number): Number = Abs(x);", false)]
+
+        // test with attributes - same multiple attributes
+        [InlineData("[MyAttr(\"a\")] [Other(\"b\")] Foo(x: Number): Number = Abs(x);", "[MyAttr(\"a\")] [Other(\"b\")] Foo(x: Number): Number = Abs(x);", true)]
         public void TestSimpleUDFSameness(string udfFormula1, string udfFormula2, bool areSame)
         {
             var parserOptions = new ParserOptions()
             {
-                AllowsSideEffects = true
+                AllowsSideEffects = true,
+                AllowAttributes = true
             };
 
-            var types = FormulaType.PrimitiveTypes.Union(new Dictionary<DName, FormulaType>() 
+            var types = UDTTestHelper.TestTypesDictionaryWithNumberTypeIsFloat.Union(new Dictionary<DName, FormulaType>() 
             {
                 // Adds type aliases for testing
                 { new DName("Num"), FormulaType.Number },
@@ -98,7 +115,7 @@ namespace Microsoft.PowerFx.Core.Tests
             var complexType3 = TestUtils.DT("*[a: n, b:s, c: b]");
             var complexType4 = TestUtils.DT("*[a: n, b:s]");
 
-            var types = FormulaType.PrimitiveTypes.Union(new Dictionary<DName, FormulaType>()
+            var types = UDTTestHelper.TestTypesDictionaryWithNumberTypeIsFloat.Union(new Dictionary<DName, FormulaType>()
             {
                 { new DName("DS1"), FormulaType.Build(ds1.Type) },
                 { new DName("DS2"), FormulaType.Build(ds2.Type) },

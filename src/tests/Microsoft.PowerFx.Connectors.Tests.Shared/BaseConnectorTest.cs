@@ -22,6 +22,7 @@ using static Microsoft.PowerFx.Tests.PowerPlatformConnectorTests;
 
 namespace Microsoft.PowerFx.Connectors.Tests
 {
+#pragma warning disable CS0618 // Type or member is obsolete https://github.com/microsoft/Power-Fx/issues/2940
     public abstract class BaseConnectorTest : PowerFxTest, IDisposable
     {
         internal ITestOutputHelper _output;
@@ -170,6 +171,10 @@ namespace Microsoft.PowerFx.Connectors.Tests
                 DateTimeValue dtv = Assert.IsType<DateTimeValue>(fv);
 
                 Assert.Equal(DateTime.Parse(expectedResult.Substring(9)).ToUniversalTime(), new ConvertToUTC(GetTimeZoneInfo()).ToUTC(dtv));
+            }
+            else if (expectedResult.StartsWith("UNTYPED"))
+            {
+                Assert.IsType<UntypedObjectValue>(fv);
             }
             else
             {

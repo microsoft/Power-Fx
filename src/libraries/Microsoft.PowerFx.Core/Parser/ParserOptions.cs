@@ -53,6 +53,12 @@ namespace Microsoft.PowerFx
         /// </summary>
         internal bool AllowAttributes { get; set; }
 
+        /// <summary>
+        /// Allow named formulas to be defined with a single = instead
+        /// of requiring a := as is always needed for type definitions.
+        /// </summary>
+        internal bool AllowEqualOnlyNamedFormulas { get; set; }
+
         public ParserOptions()
         {
         }
@@ -96,6 +102,25 @@ namespace Microsoft.PowerFx
                         (NumberIsFloat ? TexlParser.Flags.NumberIsFloat : 0) |
                         (DisableReservedKeywords ? TexlParser.Flags.DisableReservedKeywords : 0) |
                         (TextFirst ? TexlParser.Flags.TextFirst : 0);
+        }
+
+        internal static ParserOptions ScrubForSetFormula(ParserOptions parserOptions)
+        {
+            if (parserOptions == null)
+            {
+                return null;
+            }
+            else
+            {
+                // remove AllowSideEffects, TextFirst, AllowAttributes, etc.
+                return new ParserOptions()
+                {
+                    Culture = parserOptions.Culture,
+                    NumberIsFloat = parserOptions.NumberIsFloat,
+                    DisableReservedKeywords = parserOptions.DisableReservedKeywords,
+                    MaxExpressionLength = parserOptions.MaxExpressionLength,
+                };
+            }
         }
     }
 }

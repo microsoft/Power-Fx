@@ -6,10 +6,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
-using System.Linq.Expressions;
-using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.PowerFx.Core.Binding;
 using Microsoft.PowerFx.Core.Errors;
 using Microsoft.PowerFx.Core.Functions;
@@ -20,6 +17,7 @@ using Microsoft.PowerFx.Core.Types;
 using Microsoft.PowerFx.Core.Utils;
 using Microsoft.PowerFx.Syntax;
 using Microsoft.PowerFx.Types;
+using Attribute = Microsoft.PowerFx.Core.Parser.Attribute;
 
 namespace Microsoft.PowerFx
 {
@@ -38,6 +36,8 @@ namespace Microsoft.PowerFx
         private CultureInfo _defaultErrorCulture;
         private ParserOptions _parserOptions;
 
+        internal ParserOptions UDFParserOptions => _parserOptions;
+
         private ParseUserDefinitionResult _parse;
 
         private readonly Features _features;
@@ -48,9 +48,19 @@ namespace Microsoft.PowerFx
         // Power Fx expression containing definitions
         private string _definitions;
 
+        // $$$ use this to generate binding for intellisense suggestions.
+        internal string Definitions => _definitions;
+
+        internal ReadOnlySymbolTable UDFBindingSymbols => ReadOnlySymbolTable.Compose(_localSymbolTable, _symbols);
+
+        private BindingConfig _bindingConfig;
+
+        internal BindingConfig UDFBindingConfig => _bindingConfig;
+
         // All errors accumulated. 
         private readonly List<ExpressionError> _errors = new List<ExpressionError>();
 
+        // $$$ should we mark ctor as internal?
         public DefinitionsCheckResult() 
             : this(Features.PowerFxV1) 
         { 
@@ -87,6 +97,7 @@ namespace Microsoft.PowerFx
 
             _definitions = definitions;
             _parserOptions = parserOptions ?? new ParserOptions();
+            _bindingConfig = new BindingConfig(allowsSideEffects: _parserOptions.AllowsSideEffects, useThisRecordForRuleScope: false, numberIsFloat: _parserOptions.NumberIsFloat, userDefinitionsMode: true);
             _defaultErrorCulture = _parserOptions.Culture ?? CultureInfo.InvariantCulture;
 
             return this;
@@ -145,6 +156,114 @@ namespace Microsoft.PowerFx
             return this._resolvedTypes;
         }
 
+        private static readonly IReadOnlyDictionary<string, IAttributeDefinition> _builtInAttributes =
+            new Dictionary<string, IAttributeDefinition>(StringComparer.Ordinal)
+            {
+                { "Partial", new PartialAttributeDefinition() }
+            };
+
+        private List<TexlError> ValidateAttributes()
+        {
+            var errors = new List<TexlError>();
+
+            if (!_parserOptions.AllowAttributes)
+            {
+                foreach (var udf in _parse.UDFs)
+                {
+                    foreach (var attr in udf.Attributes)
+                    {
+                        errors.Add(new TexlError(attr.Name, DocumentErrorSeverity.Severe, TexlStrings.ErrAttributesNotAllowed));
+                    }
+                }
+
+                foreach (var nf in _parse.NamedFormulas)
+                {
+                    foreach (var attr in nf.Attributes)
+                    {
+                        errors.Add(new TexlError(attr.Name, DocumentErrorSeverity.Severe, TexlStrings.ErrAttributesNotAllowed));
+                    }
+                }
+
+                return errors;
+            }
+
+            foreach (var udf in _parse.UDFs)
+            {
+                ValidateAttributeList(udf.Attributes, errors);
+            }
+
+            foreach (var nf in _parse.NamedFormulas)
+            {
+                ValidateAttributeList(nf.Attributes, errors);
+            }
+
+            return errors;
+        }
+
+        private void ValidateAttributeList(IReadOnlyList<Attribute> attributes, List<TexlError> errors)
+        {
+            foreach (var attr in attributes)
+            {
+                var attrName = attr.Name.Name.Value;
+
+                if (!_builtInAttributes.TryGetValue(attrName, out var definition) &&
+                    !_symbols.TryGetAttributeDefinition(attrName, out definition))
+                {
+                    errors.Add(new TexlError(attr.Name, DocumentErrorSeverity.Severe, TexlStrings.ErrUnknownAttribute, attrName));
+                    continue;
+                }
+
+                var argCount = attr.Arguments.Count;
+                if (argCount < definition.MinArgCount || argCount > definition.MaxArgCount)
+                {
+                    errors.Add(new TexlError(attr.OpenBracket, DocumentErrorSeverity.Severe, TexlStrings.ErrAttributeArgCount, attrName, definition.MinArgCount, definition.MaxArgCount, argCount));
+                }
+            }
+        }
+
+        private List<TexlError> RunCustomAttributeValidation(IEnumerable<UserDefinedFunction> udfs)
+        {
+            var errors = new List<TexlError>();
+
+            if (!_parserOptions.AllowAttributes)
+            {
+                return errors;
+            }
+
+            foreach (var udf in udfs)
+            {
+                foreach (var attr in udf.Attributes)
+                {
+                    var attrName = attr.Name.Name.Value;
+
+                    if (!_builtInAttributes.TryGetValue(attrName, out var definition))
+                    {
+                        _symbols.TryGetAttributeDefinition(attrName, out definition);
+                    }
+
+                    if (definition == null)
+                    {
+                        continue;
+                    }
+
+                    var context = new AttributeValidationContext(
+                        definitionName: udf.Name,
+                        attributeNameToken: attr.Name,
+                        attributeArguments: attr.ArgumentTokens,
+                        returnType: FormulaType.Build(udf.ReturnType),
+                        parameters: udf.GetPublicParameters());
+
+                    var validatorErrors = definition.Validate(context);
+                    if (validatorErrors != null)
+                    {
+                        errors.AddRange(validatorErrors);
+                    }
+                }
+            }
+
+            return errors;
+        }
+
         internal TexlFunctionSet ApplyCreateUserDefinedFunctions()
         {
             if (_parse == null)
@@ -166,21 +285,28 @@ namespace Microsoft.PowerFx
             {
                 _userDefinedFunctions = new TexlFunctionSet();
 
-                var composedSymbols = ReadOnlySymbolTable.Compose(_localSymbolTable, _symbols);
+                var attrErrors = ValidateAttributes();
+                if (attrErrors.Any())
+                {
+                    _errors.AddRange(ExpressionError.New(attrErrors, _defaultErrorCulture));
+                }
 
-                var partialUDFs = UserDefinedFunction.CreateFunctions(_parse.UDFs.Where(udf => udf.IsParseValid), composedSymbols, out var errors);
+                var partialUDFs = UserDefinedFunction.CreateFunctions(_parse.UDFs.Where(udf => udf.IsParseValid), UDFBindingSymbols, out var errors);
 
                 if (errors.Any())
                 {
                     _errors.AddRange(ExpressionError.New(errors, _defaultErrorCulture));
                 }
 
+                var customErrors = RunCustomAttributeValidation(partialUDFs);
+                if (customErrors.Any())
+                {
+                    _errors.AddRange(ExpressionError.New(customErrors, _defaultErrorCulture));
+                }
+
                 foreach (var udf in partialUDFs)
                 {
-                    var config = new BindingConfig(allowsSideEffects: _parserOptions.AllowsSideEffects, useThisRecordForRuleScope: false, numberIsFloat: false, userDefinitionsMode: true);
-                    var binding = udf.BindBody(composedSymbols, new Glue2DocumentBinderGlue(), config);
-
-                    List<TexlError> bindErrors = new List<TexlError>();
+                    var binding = udf.BindBody(UDFBindingSymbols, new Glue2DocumentBinderGlue(), UDFBindingConfig, _features);
 
                     if (binding.ErrorContainer.GetErrors().Any(error => error.Severity > DocumentErrorSeverity.Warning))
                     {
@@ -248,6 +374,16 @@ namespace Microsoft.PowerFx
 
             this._defaultErrorCulture = culture;
             return this;
+        }
+
+        public void AddErrors(IEnumerable<ExpressionError> moreErrors)
+        {
+            _errors.AddRange(moreErrors);
+        }
+
+        public void AddError(ExpressionError error)
+        {
+            _errors.Add(error);
         }
 
         /// <summary>

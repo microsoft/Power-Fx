@@ -153,6 +153,16 @@ namespace Microsoft.PowerFx.Connectors
         public bool RequiresUserConfirmation => Operation.GetRequiresUserConfirmation();
 
         /// <summary>
+        /// Model name defined as "x-ms-name-for-model" string content.
+        /// </summary>
+        public string ModelName => Operation.GetModelName();
+
+        /// <summary>
+        /// Model description defined as "x-ms-description-for-model" string content.
+        /// </summary>
+        public string ModelDescription => Operation.GetModelDescription();
+
+        /// <summary>
         /// Return type of the function.
         /// </summary>
         public FormulaType ReturnType => Operation.GetReturnType(ConnectorSettings);
@@ -301,7 +311,7 @@ namespace Microsoft.PowerFx.Connectors
         // Those properties are only used by HttpFunctionInvoker
         internal ConnectorParameterInternals _internals = null;
 
-        private readonly ConnectorLogger _configurationLogger = null;        
+        private readonly ConnectorLogger _configurationLogger = null;
 
         internal ConnectorFunction(OpenApiOperation openApiOperation, bool isSupported, string notSupportedReason, string name, string operationPath, HttpMethod httpMethod, ConnectorSettings connectorSettings, List<ConnectorFunction> functionList,
                                    ConnectorLogger configurationLogger, IReadOnlyDictionary<string, FormulaValue> globalValues)
@@ -310,7 +320,7 @@ namespace Microsoft.PowerFx.Connectors
             Name = name;
             OperationPath = operationPath;
             HttpMethod = httpMethod;
-            ConnectorSettings = connectorSettings;            
+            ConnectorSettings = connectorSettings;
             GlobalContext = new ConnectorGlobalContext(functionList ?? throw new ArgumentNullException(nameof(functionList)), globalValues);
 
             _configurationLogger = configurationLogger;
@@ -858,7 +868,7 @@ namespace Microsoft.PowerFx.Connectors
             {
                 return ev;
             }
-            
+
             BaseRuntimeConnectorContext context = (ReturnParameterType.Binary && outputTypeOverride == null) ? runtimeContext.WithRawResults() : runtimeContext;
             ScopedHttpFunctionInvoker invoker = new ScopedHttpFunctionInvoker(DPath.Root.Append(DName.MakeValid(Namespace, out _)), Name, Namespace, new HttpFunctionInvoker(this, context), context.ThrowOnError);
             FormulaValue result = await invoker.InvokeAsync(arguments, context, outputTypeOverride, cancellationToken).ConfigureAwait(false);
@@ -874,7 +884,7 @@ namespace Microsoft.PowerFx.Connectors
 
             if (result is ErrorValue ev && (er = ev.Errors.FirstOrDefault(e => e.Kind == ErrorKind.Network || e.Kind == ErrorKind.InvalidJSON || e.Kind == ErrorKind.InvalidArgument)) != null)
             {
-                runtimeContext.ExecutionLogger?.LogError($"{this.LogFunction(nameof(PostProcessResultAsync))}, ErrorValue is returned with {er.Message}");
+                runtimeContext.ExecutionLogger?.LogWarning($"{this.LogFunction(nameof(PostProcessResultAsync))}, ErrorValue is returned with {er.Message}");
                 ExpressionError newError = er is HttpExpressionError her
                     ? new HttpExpressionError(her.StatusCode) { Kind = er.Kind, Severity = er.Severity, Message = $"{DPath.Root.Append(new DName(Namespace)).ToDottedSyntax()}.{Name} failed: {er.Message}" }
                     : new ExpressionError() { Kind = er.Kind, Severity = er.Severity, Message = $"{DPath.Root.Append(new DName(Namespace)).ToDottedSyntax()}.{Name} failed: {er.Message}" };
@@ -997,6 +1007,12 @@ namespace Microsoft.PowerFx.Connectors
 
             ConnectorType connectorType = GetConnectorType(cds.ValuePath, sv, ConnectorSettings);
 
+            if (connectorType == null)
+            {
+                runtimeContext.ExecutionLogger?.LogWarning($"Exiting {this.LogFunction(nameof(GetConnectorSuggestionsFromDynamicSchemaAsync))}, no schema at valuePath '{cds.ValuePath}'");
+                return null;
+            }
+
             if (connectorType.HasErrors)
             {
                 runtimeContext.ExecutionLogger?.LogError($"Exiting {this.LogFunction(nameof(GetConnectorSuggestionsFromDynamicSchemaAsync))}, with {LogConnectorType(connectorType)}");
@@ -1012,6 +1028,19 @@ namespace Microsoft.PowerFx.Connectors
         internal static ConnectorType GetConnectorType(string valuePath, StringValue sv, ConnectorSettings settings)
         {
             JsonElement je = ExtractFromJson(sv, valuePath);
+
+            // ExtractFromJson returns default(JsonElement) (ValueKind == Undefined) when
+            // 'sv' is empty or the 'valuePath' doesn't resolve in the JSON body. Forwarding
+            // that default value to GetConnectorTypeInternal makes OpenApiStringReader parse
+            // an empty string, which fails deep inside Microsoft.OpenApi.Readers with
+            // InvalidOperationException("Sequence contains no elements") from
+            // YamlStream.Documents.First(). Return null so callers can fall back to the
+            // static schema instead of propagating a misleading LINQ exception.
+            if (je.ValueKind == JsonValueKind.Undefined || je.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
             return GetConnectorTypeInternal(settings, je);
         }
 
@@ -1028,7 +1057,7 @@ namespace Microsoft.PowerFx.Connectors
             ConnectorPermission tablePermission = tableSchema.GetPermission();
 
             JsonElement jsonElement = ExtractFromJson(stringValue, valuePath, out string name, out string displayName);
-            bool isTableReadOnly = tablePermission == ConnectorPermission.PermissionReadOnly;            
+            bool isTableReadOnly = tablePermission == ConnectorPermission.PermissionReadOnly;
 
             SymbolTable symbolTable = new SymbolTable();
             ConnectorType connectorType = new ConnectorType(jsonElement, tableName, symbolTable, settings, datasetName, name, displayName, connectorName, tableResolver, serviceCapabilities, isTableReadOnly);
@@ -1036,7 +1065,7 @@ namespace Microsoft.PowerFx.Connectors
             optionSets = symbolTable.OptionSets.Select(kvp => kvp.Value);
 
             List<ExpressionError> issues = new List<ExpressionError>();
-            HashSet<string> fieldNames = new HashSet<string>(connectorType.Fields.Select(ct => ct.Name));            
+            HashSet<string> fieldNames = new HashSet<string>(connectorType.Fields.Select(ct => ct.Name));
 
             // Table level validation
             ValidatePropertyExist(serviceCapabilities?.FilterRestriction?.RequiredProperties, fieldNames, issues, "x-ms-capabilities/filterRestrictions/requiredProperties");
@@ -1047,38 +1076,38 @@ namespace Microsoft.PowerFx.Connectors
             ValidateServerPaging(serviceCapabilities?.PagingCapabilities?.ServerPagingOptions, issues, "x-ms-capabilities/serverPagingOptions");
             ValidatePropertyExist(serviceCapabilities?.SortRestriction?.UnsortableProperties, fieldNames, issues, "x-ms-capabilities/sortRestrictions/unsortableProperties");
             ValidatePropertyExist(serviceCapabilities?.SortRestriction?.AscendingOnlyProperties, fieldNames, issues, "x-ms-capabilities/sortRestrictions/ascendingOnlyProperties");
-           
+
             // Column level validation
             foreach (ConnectorType field in connectorType.Fields)
             {
                 ColumnCapabilities columnCapabilities = field.Capabilities;
-                ValidateFunctionExist(columnCapabilities?.Capabilities?.FilterFunctions, issues, $"schema/item/properties/{Display(field.Name)}/x-ms-capabilities/filterFunctions");                
+                ValidateFunctionExist(columnCapabilities?.Capabilities?.FilterFunctions, issues, $"schema/item/properties/{Display(field.Name)}/x-ms-capabilities/filterFunctions");
             }
-           
+
             foreach (ExpressionError err in issues)
             {
                 // Salesforce will generate warnings here as we do not manage compound properties
                 // ex: in Accounts table, BillingAddress consists of (BillingStreet, BillingCity, BillingState, BillingPostalCode, BillingCountry, BillingLatitude, BillingLongitude, BillingGeocodeAccuracy)
                 connectorType.AddWarning(err);
             }
-            
+
             return connectorType;
         }
 
-        private static void ValidatePropertyExist(IEnumerable<string> propertyList, ISet<string> fields, List<ExpressionError> issues, string location)        
+        private static void ValidatePropertyExist(IEnumerable<string> propertyList, ISet<string> fields, List<ExpressionError> issues, string location)
         {
             if (propertyList != null)
             {
                 foreach (string requiredProperty in propertyList)
                 {
                     if (!fields.Contains(requiredProperty))
-                    {                        
+                    {
                         issues.Add(new ExpressionError()
                         {
                             Kind = ErrorKind.AnalysisError,
                             ResourceKey = ConnectorStringResources.WarnInvalidProperty,
                             MessageArgs = new[] { Display(requiredProperty), location }
-                        });                                                  
+                        });
                     }
                 }
             }
@@ -1088,7 +1117,7 @@ namespace Microsoft.PowerFx.Connectors
         private static readonly IEnumerable<string> _validFunctions = new HashSet<string>(new[]
         {
             // From Power Apps - https://msazure.visualstudio.com/OneAgile/_git/PowerApps-Client?path=/src/Cloud/DocumentServer.Core/XrmDataProvider/CdsPatchDatasourceHelper.cs&version=GBmaster&line=1055&lineEnd=1055&lineStartColumn=23&lineEndColumn=47&lineStyle=plain&_a=contents
-            "add", "and", "average", "ceiling", "concat", "contains", "countdistinct", "date", "day", "div", "endswith", "eq", "floor", "ge", "gt", "hour", "indexof", "le", "length", "lt", "max", "min", "minute", "mod", "month", "mul", "ne", 
+            "add", "and", "average", "ceiling", "concat", "contains", "countdistinct", "date", "day", "div", "endswith", "eq", "floor", "ge", "gt", "hour", "indexof", "le", "length", "lt", "max", "min", "minute", "mod", "month", "mul", "ne",
             "negate", "not", "now", "null", "or", "replace", "round", "second", "startswith", "sub", "substring", "substringof", "sum", "time", "tolower", "totaloffsetminutes", "totalseconds", "toupper", "trim", "year",
 
             // Fx additions (from DelegationOperator)
@@ -1102,7 +1131,7 @@ namespace Microsoft.PowerFx.Connectors
                 foreach (string requiredProperty in propertyList)
                 {
                     if (!_validFunctions.Contains(requiredProperty))
-                    {                       
+                    {
                         issues.Add(new ExpressionError()
                         {
                             Kind = ErrorKind.AnalysisError,
@@ -1117,7 +1146,7 @@ namespace Microsoft.PowerFx.Connectors
         private static void ValidateOdataVersion(int? version, List<ExpressionError> issues, string location)
         {
             if (version != 3 && version != 4)
-            {               
+            {
                 issues.Add(new ExpressionError()
                 {
                     Kind = ErrorKind.AnalysisError,
@@ -1125,7 +1154,7 @@ namespace Microsoft.PowerFx.Connectors
                     MessageArgs = new[] { Display(version), location }
                 });
             }
-        }        
+        }
 
         private static void ValidateServerPaging(IEnumerable<string> pagingOptions, List<ExpressionError> issues, string location)
         {
@@ -1140,7 +1169,7 @@ namespace Microsoft.PowerFx.Connectors
                             Kind = ErrorKind.AnalysisError,
                             ResourceKey = ConnectorStringResources.WarnInvalidPagingOption,
                             MessageArgs = new[] { Display(po), location }
-                        });                        
+                        });
                     }
                 }
             }
@@ -1226,7 +1255,7 @@ namespace Microsoft.PowerFx.Connectors
             OpenApiSchema schema = new OpenApiStringReader(oars).ReadFragment<OpenApiSchema>(je.ToString(), OpenApi.OpenApiSpecVersion.OpenApi2_0, out OpenApiDiagnostic diag);
 
             return new ConnectorType(SwaggerSchema.New(schema), settings);
-        }      
+        }
 
         private async Task<ConnectorType> GetConnectorSuggestionsFromDynamicPropertyAsync(NamedValue[] knownParameters, BaseRuntimeConnectorContext runtimeContext, ConnectorDynamicProperty cdp, CancellationToken cancellationToken)
         {
@@ -1247,6 +1276,12 @@ namespace Microsoft.PowerFx.Connectors
             }
 
             ConnectorType connectorType = GetConnectorType(cdp.ItemValuePath, sv, ConnectorSettings);
+
+            if (connectorType == null)
+            {
+                runtimeContext.ExecutionLogger?.LogWarning($"Exiting {this.LogFunction(nameof(GetConnectorSuggestionsFromDynamicPropertyAsync))}, no schema at itemValuePath '{cdp.ItemValuePath}'");
+                return null;
+            }
 
             if (connectorType.HasErrors)
             {
@@ -1511,9 +1546,9 @@ namespace Microsoft.PowerFx.Connectors
             Dictionary<ConnectorParameter, FormulaValue> openApiBodyParameters = new ();
             string bodySchemaReferenceId = null;
             bool schemaLessBody = false;
-            bool fatalError = false;            
+            bool fatalError = false;
             string contentType = OpenApiExtensions.ContentType_ApplicationJson;
-            ConnectorErrors errorsAndWarnings = new ConnectorErrors();            
+            ConnectorErrors errorsAndWarnings = new ConnectorErrors();
 
             foreach (OpenApiParameter parameter in Operation.Parameters)
             {
@@ -1597,12 +1632,12 @@ namespace Microsoft.PowerFx.Connectors
                                 foreach (KeyValuePair<string, OpenApiSchema> bodyProperty in bodySchema.Properties)
                                 {
                                     OpenApiSchema bodyPropertySchema = bodyProperty.Value;
-                                    string bodyPropertyName = bodyProperty.Key;                              
-                                    bool bodyPropertyHiddenRequired = false;                                    
-                                    
+                                    string bodyPropertyName = bodyProperty.Key;
+                                    bool bodyPropertyHiddenRequired = false;
+
                                     // Power Apps has a special handling for the body in this case
                                     // where it doesn't follow the swagger file
-                                    if (ConnectorSettings.UseItemDynamicPropertiesSpecialHandling && 
+                                    if (ConnectorSettings.UseItemDynamicPropertiesSpecialHandling &&
                                         bodyName == "item" &&
                                         bodyPropertyName == "dynamicProperties" &&
                                         bodySchema.Properties.Count == 1)
@@ -1610,8 +1645,8 @@ namespace Microsoft.PowerFx.Connectors
                                         bodyPropertyName = bodyName;
                                         _specialBodyHandling = true;
                                     }
-                                    
-                                    bool bodyPropertyRequired = bodySchema.Required.Contains(bodyPropertyName) || (_specialBodyHandling && requestBody.Required); 
+
+                                    bool bodyPropertyRequired = bodySchema.Required.Contains(bodyPropertyName) || (_specialBodyHandling && requestBody.Required);
 
                                     if (bodyPropertySchema.IsInternal())
                                     {
@@ -1633,7 +1668,31 @@ namespace Microsoft.PowerFx.Connectors
                                         }
                                     }
 
-                                    OpenApiParameter bodyParameter = new OpenApiParameter() { Name = bodyPropertyName, Schema = bodyPropertySchema, Description = requestBody.Description, Required = bodyPropertyRequired, Extensions = bodyPropertySchema.Extensions };
+                                    // Propagate x-ms-dynamic-schema and x-ms-dynamic-properties from parent body schema
+                                    // to property parameters when the property doesn't have its own.
+                                    // This handles $ref body schemas (e.g., Excel Online's Item definition) where
+                                    // x-ms-dynamic-schema is on the referenced definition, not on individual properties.
+                                    IDictionary<string, IOpenApiExtension> bodyParamExtensions = bodyPropertySchema.Extensions;
+
+                                    if (bodySchema.Extensions != null)
+                                    {
+                                        foreach (string dynamicExtKey in new[] { Constants.XMsDynamicSchema, Constants.XMsDynamicProperties })
+                                        {
+                                            if (bodySchema.Extensions.TryGetValue(dynamicExtKey, out IOpenApiExtension dynamicExt) &&
+                                                (bodyParamExtensions == null || !bodyParamExtensions.ContainsKey(dynamicExtKey)))
+                                            {
+                                                if (bodyParamExtensions == bodyPropertySchema.Extensions)
+                                                {
+                                                    // Clone to avoid mutating the original schema extensions
+                                                    bodyParamExtensions = new Dictionary<string, IOpenApiExtension>(bodyPropertySchema.Extensions);
+                                                }
+
+                                                bodyParamExtensions[dynamicExtKey] = dynamicExt;
+                                            }
+                                        }
+                                    }
+
+                                    OpenApiParameter bodyParameter = new OpenApiParameter() { Name = bodyPropertyName, Schema = bodyPropertySchema, Description = requestBody.Description, Required = bodyPropertyRequired, Extensions = bodyParamExtensions };
                                     ConnectorParameter bodyConnectorParameter2 = errorsAndWarnings.AggregateErrorsAndWarnings(new ConnectorParameter(bodyParameter, requestBody, ConnectorSettings));
                                     openApiBodyParameters.Add(bodyConnectorParameter2, OpenApiExtensions.TryGetOpenApiValue(bodyConnectorParameter2.Schema.Default, null, out FormulaValue defaultValue, errorsAndWarnings) ? defaultValue : null);
 
@@ -1726,7 +1785,7 @@ namespace Microsoft.PowerFx.Connectors
             if (IsDeprecated)
             {
                 ExpressionError ee = new ExpressionError() { ResourceKey = ConnectorStringResources.WarnDeprecatedFunction, MessageArgs = new[] { Name, Namespace } };
-                _warnings.Add(ee);                
+                _warnings.Add(ee);
                 _configurationLogger?.LogWarning($"{ee.Message}");
             }
 

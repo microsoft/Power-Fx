@@ -1101,6 +1101,24 @@ namespace Microsoft.PowerFx.Core.Types
                 return "Dynamic";
             }
 
+            if (Kind == DKind.ObjNull)
+            {
+                return "Blank";
+            }
+
+            if (Kind == DKind.Guid)
+            {
+                return "GUID";
+            }
+
+            // Both numeric types return "Number" which is coalesced if there could be more than one in an error message list with a .Distinct() call.
+            // Having them the same and coalescing both makes it easier for makers to read, emphasizes Number as the primary way to get a numeric type,
+            // and is easier for us to implement since we don't care which one is aliased to Number.
+            if (Kind == DKind.Number || Kind == DKind.Decimal)
+            {
+                return "Number";
+            }
+
             if (IsLazyType)
             {
                 Contracts.AssertValue(LazyTypeProvider);
@@ -3177,23 +3195,28 @@ namespace Microsoft.PowerFx.Core.Types
         public override int GetHashCode()
         {
             return Hashing.CombineHash(
-                Hashing.HashInt((int)Kind),
-                Hashing.HashInt((int)EnumSuperkind),
-                TypeTree.GetHashCode(),
-                ValueTree.GetHashCode(),
-                LazyTypeProvider?.GetHashCode() ?? 0);
+                    Hashing.HashInt((int)Kind),
+                    Hashing.HashInt((int)EnumSuperkind),
+                    TypeTree.GetHashCode(),
+                    ValueTree.GetHashCode(),
+                    LazyTypeProvider?.GetHashCode() ?? 0);
         }
 
         public override bool Equals(object obj)
         {
             return obj is DType other &&
-               Kind == other.Kind &&
-               TypeTree == other.TypeTree &&
-               EnumSuperkind == other.EnumSuperkind &&
-               ValueTree == other.ValueTree &&
-               HasExpandInfo == other.HasExpandInfo &&
-               NamedValueKind == other.NamedValueKind &&
-               (LazyTypeProvider?.BackingFormulaType.Equals(other.LazyTypeProvider?.BackingFormulaType) ?? other.LazyTypeProvider == null);
+                   Kind == other.Kind &&
+                   TypeTree == other.TypeTree &&
+                   EnumSuperkind == other.EnumSuperkind &&
+                   ValueTree == other.ValueTree &&
+                   HasExpandInfo == other.HasExpandInfo &&
+                   NamedValueKind == other.NamedValueKind &&
+                   (LazyTypeProvider?.BackingFormulaType.Equals(other.LazyTypeProvider?.BackingFormulaType) ?? other.LazyTypeProvider == null);
+        }
+
+        public static bool Equals(DType type1, DType type2, IEqualityComparer<DType> comparer = null)
+        {
+            return comparer?.Equals(type1, type2) ?? Equals(type1, type2);
         }
 
         // Viewing DType.Invalid in the debugger should be allowed
@@ -3400,8 +3423,10 @@ namespace Microsoft.PowerFx.Core.Types
             {
                 foreach (var typedName in GetNames(DPath.Root))
                 {
-                    if (!typeDest.TryGetType(typedName.Name, out _))
+                    if (!typeDest.TryGetType(typedName.Name, out var _))
                     {
+                        // return DType.Unknown so that the caller knows it was a missing field
+                        schemaDifference = new KeyValuePair<string, DType>(typedName.Name, DType.Unknown);
                         return false;
                     }
                 }

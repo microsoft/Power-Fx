@@ -39,6 +39,7 @@ namespace Microsoft.PowerFx.Connectors
         private static readonly IReadOnlyList<string> _knownContentTypes = new string[]
         {
             ContentType_ApplicationJson,
+            ContentType_ApplicationOctetStream,
             ContentType_XWwwFormUrlEncoded,
             ContentType_TextJson,
             ContentType_Multipart
@@ -51,6 +52,17 @@ namespace Microsoft.PowerFx.Connectors
         public static string GetAuthority(this OpenApiDocument openApiDocument, SupportsConnectorErrors errors) => GetUriElement(openApiDocument, (uri) => uri.Authority, errors);
 
         private static string GetUriElement(this OpenApiDocument openApiDocument, Func<Uri, string> getElement, SupportsConnectorErrors errors)
+        {
+            var uri = GetFirstServerUri(openApiDocument, errors);
+            if (uri is null)
+            {
+                return null;
+            }
+
+            return getElement(uri);
+        }
+
+        internal static Uri GetFirstServerUri(this OpenApiDocument openApiDocument, SupportsConnectorErrors errors)
         {
             if (openApiDocument?.Servers == null)
             {
@@ -72,8 +84,7 @@ namespace Microsoft.PowerFx.Connectors
                     // This is a full URL that will pull in 'basePath' property from connectors.
                     // Extract BasePath back out from this.
                     var fullPath = openApiDocument.Servers[0].Url;
-                    var uri = new Uri(fullPath);
-                    return getElement(uri);
+                    return new Uri(fullPath);
 
                 default:
                     errors.AddError($"Multiple servers in OpenApiDocument is not supported");
@@ -363,6 +374,10 @@ namespace Microsoft.PowerFx.Connectors
 
         internal static string GetVisibility(this ISwaggerExtensions schema) => schema.Extensions.TryGetValue(XMsVisibility, out IOpenApiExtension openApiExt) && openApiExt is OpenApiString openApiStr ? openApiStr.Value : null;
 
+        internal static string GetModelName(this ISwaggerExtensions schema) => schema.Extensions.TryGetValue(XMsModelName, out IOpenApiExtension openApiExt) && openApiExt is OpenApiString openApiStr ? openApiStr.Value : null;
+
+        internal static string GetModelDescription(this ISwaggerExtensions schema) => schema.Extensions.TryGetValue(XMsModelDescription, out IOpenApiExtension openApiExt) && openApiExt is OpenApiString openApiStr ? openApiStr.Value : null;
+
         internal static (string name, bool modelAsString) GetEnumName(this ISwaggerExtensions schema) => schema.Extensions.TryGetValue(XMsEnum, out IOpenApiExtension openApiExt) &&
                                                                                                          openApiExt is IDictionary<string, IOpenApiAny> jsonObject &&
                                                                                                          jsonObject.TryGetValue("name", out IOpenApiAny enumName) &&
@@ -606,7 +621,9 @@ namespace Microsoft.PowerFx.Connectors
 
                     // Dictionary - https://swagger.io/docs/specification/data-models/dictionaries/
                     // Key is always a string, Value is in AdditionalProperties
-                    if ((schema.AdditionalProperties != null && schema.AdditionalProperties.Properties.Any()) || schema.Discriminator != null)
+                    if ((schema.AdditionalProperties != null && schema.AdditionalProperties.Properties.Any())
+                        || schema.Discriminator != null
+                        || (schema.Type == null && !schema.Properties.Any()))
                     {
                         return new ConnectorType(schema, openApiParameter, ConnectorType.DefaultType);
                     }
@@ -704,7 +721,7 @@ namespace Microsoft.PowerFx.Connectors
 
             if (settings.Settings.Compatibility.IsCDP() || schema.Format == "enum" || settings.Settings.SupportXMsEnumValues)
             {
-                // Try getting enum from 'x-ms-enum-values'                
+                // Try getting enum from 'x-ms-enum-values'
                 (IEnumerable<KeyValuePair<DName, DName>> list, bool isNumber) = openApiParameter.GetEnumValues();
 
                 if (list != null && list.Any())
@@ -736,7 +753,6 @@ namespace Microsoft.PowerFx.Connectors
                     {
                         (string enumName, bool modelAsString) = schema.GetEnumName();
                         enumName ??= openApiParameter.Name;
-
                         Dictionary<DName, DName> dic = schema.Enum.Select(e => new DName((e as OpenApiString).Value)).ToDictionary(k => k, e => e);
                         string optionSetName = settings.GetOptionSetName(enumName);
                         OptionSet optionSet = new OptionSet(optionSetName, dic.ToImmutableDictionary());
@@ -756,8 +772,19 @@ namespace Microsoft.PowerFx.Connectors
                     }
                     else if (schema.Enum.All(e => e is OpenApiInteger))
                     {
-                        // $$$ Not supported yet
-                        return new ConnectorType("Unsupported enum type (int)", openApiParameter.Name, FormulaType.BindingError);
+                        var enumName = openApiParameter.Name;
+                        Dictionary<DName, DName> dic = schema.Enum.Select(e => new DName((e as OpenApiInteger).Value.ToString(CultureInfo.InvariantCulture))).ToDictionary(k => k, e => e);
+
+                        if (settings.Settings.ReturnEnumsAsPrimitive)
+                        {
+                            return new ConnectorType(schema, openApiParameter, FormulaType.Decimal, list: list, isNumber: true);
+                        }
+
+                        string optionSetName = settings.GetOptionSetName(enumName);
+                        OptionSet optionSet = new OptionSet(optionSetName, dic.ToImmutableDictionary());
+                        optionSet = settings.OptionSets.TryAddOptionSet(optionSet);
+
+                        return new ConnectorType(schema, openApiParameter, optionSet.FormulaType);
                     }
                     else
                     {
@@ -942,6 +969,16 @@ namespace Microsoft.PowerFx.Connectors
             return new ConnectorType($"Unsupported return type - found '{string.Join(", ", response.Content.Select(kv4 => kv4.Key))}'", "response", FormulaType.UntypedObject);
         }
 
+        public static string GetModelName(this OpenApiOperation op)
+        {
+            return op.Extensions.TryGetValue(XMsModelName, out IOpenApiExtension ext) && ext is OpenApiString apiStr ? apiStr.Value : null;
+        }
+
+        public static string GetModelDescription(this OpenApiOperation op)
+        {
+            return op.Extensions.TryGetValue(XMsModelDescription, out IOpenApiExtension ext) && ext is OpenApiString apiStr ? apiStr.Value : null;
+        }
+
         /// <summary>
         /// Identifies which ContentType and Schema to use.
         /// </summary>
@@ -950,11 +987,11 @@ namespace Microsoft.PowerFx.Connectors
         /// <exception cref="NotImplementedException">When we cannot determine the content type to use.</exception>
         public static (string ContentType, OpenApiMediaType MediaType) GetContentTypeAndSchema(this IDictionary<string, OpenApiMediaType> content)
         {
-            Dictionary<string, OpenApiMediaType> list = new ();
-
             foreach (var ct in _knownContentTypes)
             {
-                if (content.TryGetValue(ct, out var mediaType))
+                var mediaType = content.FirstOrDefault(kvp => string.Equals(kvp.Key, ct, StringComparison.OrdinalIgnoreCase)).Value;
+
+                if (mediaType != null)
                 {
                     if (ct == ContentType_TextJson && mediaType.Schema.Properties.Any())
                     {
@@ -1205,7 +1242,7 @@ namespace Microsoft.PowerFx.Connectors
                 {
                     // https://github.com/microsoft/OpenAPI.NET/issues/533
                     // https://github.com/microsoft/Power-Fx/pull/1987 - https://github.com/microsoft/Power-Fx/issues/1982
-                    // api-version, x-ms-api-version, X-GitHub-Api-Version...                    
+                    // api-version, x-ms-api-version, X-GitHub-Api-Version...
                     if (prm.Key.EndsWith("api-version", StringComparison.OrdinalIgnoreCase))
                     {
                         fv = FormulaValue.New(dtv.GetConvertedValue(TimeZoneInfo.Utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));

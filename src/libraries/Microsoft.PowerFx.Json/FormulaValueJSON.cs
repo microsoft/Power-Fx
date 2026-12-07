@@ -22,7 +22,6 @@ namespace Microsoft.PowerFx.Types
 
         // JSON value input of type object may contain fields with values that not present in the target schema.
         // This attribute controls if the result such conversion should be valid or an error.
-        // This is false (i.e we dont allow additional field in input) when used for functions like AsType_UO, IsType_UO and TypedParseJSON
         public bool AllowUnknownRecordFields { get; init; } = true;
 
         public TimeZoneInfo ResultTimeZone { get; init; } = TimeZoneInfo.Utc;
@@ -88,20 +87,46 @@ namespace Microsoft.PowerFx.Types
             return FromJson(element, settings, new FormulaValueJsonSerializerWorkingData(), formulaType);  
         }
 
-        // // caller verified element is non-null and is of type string 
+        // // caller verified element is non-null and is of type string
         internal static FormulaValue ParseDate(JsonElement element, FormulaType targetType, Func<DateTime, FormulaValue> funcParse)
         {
-            var strValue = element.GetString(); 
+            var strValue = element.GetString();
             if (string.IsNullOrWhiteSpace(strValue))
             {
                 return FormulaValue.NewBlank(targetType);
             }
 
-            // Any exceptions will be caught at higher level. 
-            var dateTime = element.GetDateTime();
+            // Use DateTimeOffset.TryParse for consistent, machine-independent parsing. Explicit
+            // offsets are normalized to UTC, while offset-less values are treated as local to match
+            // DateTimeValue semantics. This also accepts non-strict ISO 8601 forms emitted by
+            // connectors (e.g. "+0000" instead of "+00:00") that element.GetDateTime() would reject.
+            if (!DateTimeOffset.TryParse(strValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dto))
+            {
+                return new ErrorValue(IRContext.NotInSource(targetType), new ExpressionError()
+                {
+                    Message = $"Date '{strValue}' could not be parsed",
+                    Span = new Syntax.Span(0, 0),
+                    Kind = ErrorKind.InvalidArgument
+                });
+            }
 
-            var value = funcParse(dateTime);
-            return value;
+            return funcParse(HasExplicitTimeZone(strValue) ? dto.UtcDateTime : dto.LocalDateTime);
+        }
+
+        private static bool HasExplicitTimeZone(string value)
+        {
+            if (value.EndsWith("Z", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var timeSeparator = Math.Max(value.LastIndexOf('T'), value.LastIndexOf(' '));
+            if (timeSeparator < 0)
+            {
+                return false;
+            }
+
+            return value.LastIndexOf('+') > timeSeparator || value.LastIndexOf('-') > timeSeparator;
         }
 
         internal static FormulaValue FromJson(JsonElement element, FormulaValueJsonSerializerSettings settings, FormulaValueJsonSerializerWorkingData data, FormulaType formulaType = null)

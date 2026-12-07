@@ -34,6 +34,14 @@ namespace Microsoft.PowerFx.Core.Binding
 {
     internal sealed partial class TexlBinding
     {
+        [Flags]
+        private enum AsyncState
+        {
+            None = 0,
+            Node = 0x1,
+            Coercion = 0x2,
+        }
+
         private readonly IBinderGlue _glue;
 
         // The parse tree for this binding.
@@ -58,10 +66,9 @@ namespace Microsoft.PowerFx.Core.Binding
         private readonly DType[] _typeMap;
         private readonly DType[] _coerceMap;
 
-        // Maps Ids to whether the node/subtree is async or not. A subtree
-        // that has async components is itself async, so the async aspect of an expression
-        // propagates up the parse tree all the way to the root.
-        private readonly bool[] _asyncMap;
+        // Maps Ids to the source of async behavior. Async nodes propagate up the
+        // parse tree, while an async coercion applies only to the coerced node.
+        private readonly AsyncState[] _asyncMap;
 
         // Used to mark nodes as delegatable or not.
         private readonly BitArray _isDelegatable;
@@ -300,7 +307,7 @@ namespace Microsoft.PowerFx.Core.Binding
             _nodeMap = new TexlNode[idLim];
             _infoMap = new object[idLim];
             _compilerGeneratedCallNodes = new CallNode[idLim];
-            _asyncMap = new bool[idLim];
+            _asyncMap = new AsyncState[idLim];
             _lambdaParams = new Dictionary<int, IList<FirstNameInfo>>(idLim);
             _isStateful = new BitArray(idLim);
             _hasSideEffects = new BitArray(idLim);
@@ -1061,8 +1068,7 @@ namespace Microsoft.PowerFx.Core.Binding
                     return dataSourceInfo != null;
 
                 case NodeKind.DottedName:
-                    IExpandInfo info;
-                    if (TryGetEntityInfo(node.AsDottedName(), out info))
+                    if (TryGetEntityInfo(node.AsDottedName(), out IExpandInfo info))
                     {
                         dataSourceInfo = info.ParentDataSource;
                         return dataSourceInfo != null;
@@ -1596,6 +1602,20 @@ namespace Microsoft.PowerFx.Core.Binding
             Contracts.Assert(!_coerceMap[node.Id].IsValid);
 
             _coerceMap[node.Id] = type;
+
+            if (IsAsyncCoercion(GetType(node), type))
+            {
+                FlagCoercionAsAsync(node);
+            }
+        }
+
+        private static bool IsAsyncCoercion(DType fromType, DType toType)
+        {
+            Contracts.AssertValid(fromType);
+            Contracts.AssertValid(toType);
+
+            return toType.Kind == DKind.OptionSetValue
+                && fromType.Kind is DKind.Boolean or DKind.Number or DKind.Decimal or DKind.String;
         }
 
         public void SetCoercedToplevelType(DType type)
@@ -1604,6 +1624,11 @@ namespace Microsoft.PowerFx.Core.Binding
             Contracts.Assert(!CoercedToplevelType.IsValid);
 
             CoercedToplevelType = type;
+
+            if (IsAsyncCoercion(GetType(Top), type))
+            {
+                FlagCoercionAsAsync(Top);
+            }
         }
 
         public FirstNameInfo GetInfo(FirstNameNode node)
@@ -2353,10 +2378,23 @@ namespace Microsoft.PowerFx.Core.Binding
             Contracts.AssertValue(node);
             Contracts.AssertIndex(node.Id, _asyncMap.Length);
 
-            while (node != null && !_asyncMap[node.Id])
+            while (node != null && (_asyncMap[node.Id] & AsyncState.Node) == 0)
             {
-                _asyncMap[node.Id] = true;
+                _asyncMap[node.Id] |= AsyncState.Node;
                 node = node.Parent;
+            }
+        }
+
+        private void FlagCoercionAsAsync(TexlNode node)
+        {
+            Contracts.AssertValue(node);
+            Contracts.AssertIndex(node.Id, _asyncMap.Length);
+
+            _asyncMap[node.Id] |= AsyncState.Coercion;
+
+            if (node.Parent != null)
+            {
+                FlagPathAsAsync(node.Parent);
             }
         }
 
@@ -2365,7 +2403,23 @@ namespace Microsoft.PowerFx.Core.Binding
             Contracts.AssertValue(node);
             Contracts.AssertIndex(node.Id, _asyncMap.Length);
 
-            return _asyncMap[node.Id];
+            return _asyncMap[node.Id] != AsyncState.None;
+        }
+
+        public bool IsAsyncWithoutCoercion(TexlNode node)
+        {
+            Contracts.AssertValue(node);
+            Contracts.AssertIndex(node.Id, _asyncMap.Length);
+
+            return (_asyncMap[node.Id] & AsyncState.Node) != 0;
+        }
+
+        public bool IsAsyncCoercion(TexlNode node)
+        {
+            Contracts.AssertValue(node);
+            Contracts.AssertIndex(node.Id, _asyncMap.Length);
+
+            return (_asyncMap[node.Id] & AsyncState.Coercion) != 0;
         }
 
         /// <summary>
@@ -2556,6 +2610,22 @@ namespace Microsoft.PowerFx.Core.Binding
                 foreach (var node in nodes)
                 {
                     set = set.Union(_txb.GetScopeUseSet(node));
+                }
+
+                return set;
+            }
+
+            // Overload that avoids copying an already-array-backed child list (node.Children)
+            // into a fresh array on every variadic node just to iterate it.
+            private ScopeUseSet JoinScopeUseSets(IReadOnlyList<TexlNode> nodes)
+            {
+                Contracts.AssertValue(nodes);
+                Contracts.AssertAllValues(nodes);
+
+                var set = ScopeUseSet.GlobalsOnly;
+                for (var i = 0; i < nodes.Count; i++)
+                {
+                    set = set.Union(_txb.GetScopeUseSet(nodes[i]));
                 }
 
                 return set;
@@ -2907,6 +2977,16 @@ namespace Microsoft.PowerFx.Core.Binding
                     _txb.SetType(node, DType.Error);
                     _txb.SetInfo(node, FirstNameInfo.Create(node, default(NameLookupInfo)));
                     return;
+                }
+
+                // We have an allowlist of kinds permitted in simple expressions, all of which should be Sync. 
+                // The IsAsync check is just to be sure we're not introducing async
+                // if things are added to the set of valid kinds in the future.
+                // As the main point of the "Simple Expression" constraint is to ensure certain expressions are sync
+                // but that's harder to communicate to low-code users.
+                if (_txb.BindingConfig.EnforceSimpleExpressionConstraint && (!lookupInfo.Kind.IsValidInSimpleExpression() || lookupInfo.IsAsync))
+                {
+                    _txb.ErrorContainer.Error(node, TexlStrings.ErrViolatedSimpleConstraintAccess, node.Ident.Name.Value);
                 }
 
                 var isConstantNamedFormula = false;
@@ -3384,6 +3464,14 @@ namespace Microsoft.PowerFx.Core.Binding
             public override bool PreVisit(RecordNode node) => PreVisitVariadicBase(node);
 
             public override bool PreVisit(TableNode node) => PreVisitVariadicBase(node);
+
+            public override bool PreVisit(AsNode node)
+            {
+                Contracts.AssertValue(node);
+
+                _txb.AddVolatileVariables(node.Left, _txb.GetVolatileVariables(node));
+                return true;
+            }
 
             private bool PreVisitVariadicBase(VariadicBase node)
             {
@@ -4076,7 +4164,7 @@ namespace Microsoft.PowerFx.Core.Binding
                 _txb.SetSelfContainedConstant(node, isSelfContainedConstant);
 
                 SetVariadicNodePurity(node);
-                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children.ToArray()));
+                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children));
             }
 
             private static bool IsValidAccessToScopedProperty(IExternalControl lhsControl, IExternalControlProperty rhsProperty, IExternalControl currentControl, IExternalControlProperty currentProperty)
@@ -4315,8 +4403,9 @@ namespace Microsoft.PowerFx.Core.Binding
                 _txb.SetType(node, maybeFunc.ReturnType);
             }
 
-            // checks if the call node best matches function overloads with UntypedObject/JSON
-            private bool MatchOverloadWithUntypedOrJSONConversionFunctions(CallNode node, TexlFunction maybeFunc)
+            // Checks if the call node best matches function overloads with UntypedObject/JSON,
+            // or the typed overload for the Copilot function
+            private bool MatchOverloadWithUntypedOrJSONConversionOrCopilotFunctions(CallNode node, TexlFunction maybeFunc)
             {
                 Contracts.AssertValue(node);
                 Contracts.AssertValue(maybeFunc);
@@ -4336,6 +4425,11 @@ namespace Microsoft.PowerFx.Core.Binding
 
                 if (maybeFunc.Name == ParseJSONFunction.ParseJSONInvariantFunctionName &&
                     node.Args.Count > 1)
+                {
+                    return true;
+                }
+
+                if (maybeFunc is CopilotFunction && node.Args.Count > 2)
                 {
                     return true;
                 }
@@ -4431,14 +4525,18 @@ namespace Microsoft.PowerFx.Core.Binding
 
                     if (overloadsWithTypeArgs.Any() && node.Args.Count > 1)
                     {
-                        var nodeInp = node.Args.Children[0];
-                        nodeInp.Accept(this);
-
                         Contracts.Assert(overloadsWithTypeArgs.Count() == 1);
+
+                        // Evaluates the first argument; required for the call to
+                        // MatchOverloadWithUntypedOrJSONConversionFunctions
+                        var firstArg = node.Args.Children[0];
+                        firstArg.Accept(this);
 
                         var functionWithTypeArg = overloadsWithTypeArgs.First();
 
-                        if (MatchOverloadWithUntypedOrJSONConversionFunctions(node, functionWithTypeArg))
+                        // Either one of the untyped JSON conversion functions, or the overload
+                        // for the Copilot function that takes type args
+                        if (MatchOverloadWithUntypedOrJSONConversionOrCopilotFunctions(node, functionWithTypeArg))
                         {
                             PreVisitTypeArgAndProccesCallNode(node, functionWithTypeArg);
                             FinalizeCall(node);
@@ -4860,6 +4958,11 @@ namespace Microsoft.PowerFx.Core.Binding
                 {
                     _txb.ErrorContainer.EnsureError(node, TexlStrings.ErrTestPropertyExpected);
                 }
+                else if ((!func.IsAllowedInSimpleExpressions || _txb.IsAsync(node)) && _txb.BindingConfig.EnforceSimpleExpressionConstraint)
+                {
+                    // Functions that are not allowed in simple expressions cannot be used when the binding config restricts to simple expressions.
+                    _txb.ErrorContainer.EnsureError(node, TexlStrings.ErrViolatedSimpleConstraintFunction, func.Name);
+                }
 
                 // Auto-refreshable functions cannot be used in behavior rules.
                 else if (func.IsAutoRefreshable && _txb.BindingConfig.AllowsSideEffects)
@@ -5063,7 +5166,7 @@ namespace Microsoft.PowerFx.Core.Binding
                 _txb.SetSelfContainedConstant(node, isSelfContainedConstant);
 
                 SetVariadicNodePurity(node);
-                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children.ToArray()));
+                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children));
             }
 
             private bool TryGetAffectScopeVariableFunc(CallNode node, out TexlFunction func)
@@ -5161,6 +5264,7 @@ namespace Microsoft.PowerFx.Core.Binding
                 Contracts.AssertValue(node);
                 Contracts.AssertValue(func);
                 Contracts.Assert(func.HasTypeArgs);
+                Contracts.Assert(node.Args.Count != func.MaxArity || func.ArgIsType(node.Args.Count - 1)); // Type argument must be the last one for valid invocations
 
                 var args = node.Args.Children.ToArray();
                 var argCount = args.Count();
@@ -5184,9 +5288,10 @@ namespace Microsoft.PowerFx.Core.Binding
                 }
 
                 Contracts.Assert(argCount > 1);
-                Contracts.AssertValue(args[1]);
+                var typeArg = args[args.Length - 1];
+                Contracts.AssertValue(typeArg);
 
-                if (args[1] is FirstNameNode typeName)
+                if (typeArg is FirstNameNode typeName)
                 {
                     if (_nameResolver.LookupType(typeName.Ident.Name, out var typeArgType))
                     {
@@ -5195,8 +5300,8 @@ namespace Microsoft.PowerFx.Core.Binding
                     }
                     else
                     {
-                        _txb.ErrorContainer.Error(args[1], TexlStrings.ErrInvalidName, typeName.Ident.Name.Value);
-                        _txb.SetType(args[1], DType.Error);
+                        _txb.ErrorContainer.Error(typeArg, TexlStrings.ErrInvalidName, typeName.Ident.Name.Value);
+                        _txb.SetType(typeArg, DType.Error);
                         _txb.SetInfo(typeName, FirstNameInfo.Create(typeName, new NameLookupInfo(BindKind.NamedType, DType.Error, DPath.Root, 0)));
 
                         _txb.ErrorContainer.Error(node, TexlStrings.ErrInvalidArgumentExpectedType, typeName.Ident.Name.Value);
@@ -5204,14 +5309,20 @@ namespace Microsoft.PowerFx.Core.Binding
                         _txb.SetType(node, DType.Error);
                     }
                 }
-                else if (args[1] is TypeLiteralNode typeLiteral)
+                else if (typeArg is TypeLiteralNode typeLiteral)
                 {
                     VisitType(typeLiteral);
                 }
                 else
                 {
-                    _txb.ErrorContainer.Error(args[1], TexlStrings.ErrInvalidArgumentExpectedType, args[1]);
-                    _txb.SetType(args[1], DType.Error);
+                    _txb.ErrorContainer.Error(typeArg, TexlStrings.ErrInvalidArgumentExpectedType, typeArg);
+                    _txb.SetType(typeArg, DType.Error);
+                }
+
+                // Process other non-type arguments
+                for (var i = 1; i < args.Length - 1; i++)
+                {
+                    args[i].Accept(this);
                 }
 
                 PostVisit(node.Args);
@@ -5567,7 +5678,7 @@ namespace Microsoft.PowerFx.Core.Binding
                 AssertValid();
                 Contracts.AssertValue(node);
                 SetVariadicNodePurity(node);
-                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children.ToArray()));
+                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children));
             }
 
             private bool IsRecordScopeFieldName(DName name, out Scope scope)
@@ -5689,7 +5800,7 @@ namespace Microsoft.PowerFx.Core.Binding
 
                 _txb.SetType(node, nodeType);
                 SetVariadicNodePurity(node);
-                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children.ToArray()));
+                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children));
                 _txb.SetSelfContainedConstant(node, isSelfContainedConstant);
             }
 
@@ -5768,7 +5879,7 @@ namespace Microsoft.PowerFx.Core.Binding
 
                 _txb.SetType(node, tableType);
                 SetVariadicNodePurity(node);
-                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children.ToArray()));
+                _txb.SetScopeUseSet(node, JoinScopeUseSets(node.Children));
                 _txb.SetSelfContainedConstant(node, isSelfContainedConstant);
             }
         }

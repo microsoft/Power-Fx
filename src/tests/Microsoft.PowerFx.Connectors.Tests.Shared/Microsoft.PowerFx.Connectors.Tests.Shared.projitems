@@ -13,12 +13,14 @@
     <Compile Include="$(MSBuildThisFileDirectory)BaseConnectorTest.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)BasicRestTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CDPDelegationTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)CdpTableCacheTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CompatibilityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ConnectorWizardTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)DynamicTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)FileTabularConnector.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)IntellisenseTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)InternalTesting.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LiveConnectorTesting.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LivePublicSwaggerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LoggerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MergeRecordTests.cs" />
@@ -29,10 +31,12 @@
     <Compile Include="$(MSBuildThisFileDirectory)OpenApiExtensionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)OpenApiFormUrlEncoderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)OpenApiHelperFunctions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FormatParameterValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)OpenApiJsonSerializerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)OpenApiParserTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PowerAppsForMakersTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PowerPlatformBlobTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PowerPlatformConnectorClient2Tests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PowerPlatformConnectorClientTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PowerPlatformConnectorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PowerPlatformTabularTests.cs" />
@@ -107,6 +111,7 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\OpenAI CreateImageEditWithMask.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\OpenAI CreateImageVariation.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\OpenAI CreateImageVariation2.json" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\PdfWithTable.pdf" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\Response_DVReturnType_00.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\Response_DVReturnType_01.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Responses\Response_DVReturnType_02.json" />
@@ -321,10 +326,14 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\TestSwagger1.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\ZenDesk.json" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\shared_sendmail.json" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\enum-integer.json" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\FileDownloadConnector.json" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Swagger\AdvancedApprovals.json" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)Mask.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="$(MSBuildThisFileDirectory)Swagger\testSwagger.json" />
   </ItemGroup>
 </Project>

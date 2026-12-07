@@ -44,8 +44,9 @@ true
 >> IsType(ParseJSON("""00:00:00"""), Time)
 true
 
+// DateTimeTZInd is not implemented by the interpreter.
 >> IsType(ParseJSON("""1900-12-31T00:00:00.000Z"""), DateTimeTZInd)
-true
+Errors: Error 50-63: Name isn't valid. 'DateTimeTZInd' isn't recognized.|Error 0-64: Invalid argument 'DateTimeTZInd'. Expected valid type name or inline type expression.
 
 >> IsType(ParseJSON("""true"""), Boolean)
 false
@@ -63,7 +64,7 @@ true
 
 // record with additional field
 >> IsType(ParseJSON("{""a"": 5, ""b"":true}"), Type({a: Number}))
-false
+true
 
 // record with incorrect field type
 >> IsType(ParseJSON("{""a"": 5}"), Type({a: Text}))
@@ -105,13 +106,13 @@ Errors: Error 26-33: Name isn't valid. 'UnKnown' isn't recognized.|Error 0-34: I
 Error({Kind:ErrorKind.InvalidJSON})
 
 >> IsType(ParseJSON("true"), Void)
-Errors: Error 26-30: Unsupported type 'Void' in type argument.
+Errors: Error 26-30: Name isn't valid. 'Void' isn't recognized.|Error 0-31: Invalid argument 'Void'. Expected valid type name or inline type expression.
 
 >> IsType(ParseJSON("{""a"": 5}"), Type({a: Number}), "Hello")
 Errors: Error 0-59: Invalid number of arguments: received 3, expected 2.
 
 >> IsType(ParseJSON("true"), None)
-Errors: Error 26-30: Unsupported type 'ObjNull' in type argument.
+Errors: Error 0-31: Invalid argument 'None'. Expected valid type name or inline type expression.
 
 >> IsType(ParseJSON("{}"), Type({a: Text, b: [Color]}))
 Errors: Error 28-29: Unsupported type 'Color' in type argument.
@@ -119,8 +120,27 @@ Errors: Error 28-29: Unsupported type 'Color' in type argument.
 >> IsType(If(1/0 > 1, ParseJSON("42")), Number)
 Error({Kind:ErrorKind.Div0})
 
+// IsType(blank, type) should always return false for any valid type, since the first argument is not a valid value of any type.
 >> IsType(ParseJSON(Blank()), Number)
-Blank()
+false
+
+>> IsType(If(1<0, ParseJSON("42")), Number)
+false
+
+>> IsType(If(1<0, ParseJSON("true")), Boolean)
+false
+
+>> IsType(If(1<0, ParseJSON("""Hello""")), Text)
+false
+
+>> IsType(If(1<0, ParseJSON("""2026-01-01""")), Date)
+false
+
+>> IsType(If(1<0, ParseJSON("""2026-01-01T12:34:56Z""")), DateTime)
+false
+
+>> IsType(If(1<0, ParseJSON("{""a"": 5}")), Type({a: Number}))
+false
 
 >> IsType(ParseJSON("42"), Blank())
 Errors: Error 24-31: Invalid argument 'Blank()'. Expected valid type name or inline type expression.

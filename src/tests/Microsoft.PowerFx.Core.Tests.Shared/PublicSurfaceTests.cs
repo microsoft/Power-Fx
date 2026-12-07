@@ -27,7 +27,7 @@ namespace Microsoft.PowerFx.Core.Tests
 
             var allowed = new HashSet<string>()
             {
-                // Core namespace. 
+                // Core namespace.
                 "Microsoft.PowerFx.CheckResult",
                 "Microsoft.PowerFx.DefinitionsCheckResult",
                 "Microsoft.PowerFx.CheckContextSummary",
@@ -120,6 +120,7 @@ namespace Microsoft.PowerFx.Core.Tests
                 "Microsoft.PowerFx.Types.BlobContent",
                 "Microsoft.PowerFx.Types.BooleanType",
                 "Microsoft.PowerFx.Types.BooleanValue",
+                "Microsoft.PowerFx.Types.BuiltInTypeNames",
                 "Microsoft.PowerFx.Types.CollectionTableValue`1",
                 "Microsoft.PowerFx.Types.ColorType",
                 "Microsoft.PowerFx.Types.ColorValue",
@@ -133,6 +134,7 @@ namespace Microsoft.PowerFx.Core.Tests
                 "Microsoft.PowerFx.Types.DeferredType",
                 "Microsoft.PowerFx.Types.DelegationParameters",
                 "Microsoft.PowerFx.Types.DelegationParameterFeatures",
+                "Microsoft.PowerFx.Types.DelegationRuntimeConfig",
                 "Microsoft.PowerFx.Types.DValue`1",
                 "Microsoft.PowerFx.Types.ErrorValue",
                 "Microsoft.PowerFx.Types.ExternalType",
@@ -155,6 +157,7 @@ namespace Microsoft.PowerFx.Core.Tests
                 "Microsoft.PowerFx.Types.OptionSetValueType",
                 "Microsoft.PowerFx.Types.PrimitiveValue`1",
                 "Microsoft.PowerFx.Types.PrimitiveValueConversions",
+                "Microsoft.PowerFx.Types.QueryMarshallerSettings",
                 "Microsoft.PowerFx.Types.RecordType",
                 "Microsoft.PowerFx.Types.RecordValue",
                 "Microsoft.PowerFx.Types.SpecialFieldKind",
@@ -210,6 +213,7 @@ namespace Microsoft.PowerFx.Core.Tests
                 "Microsoft.PowerFx.Core.Entities.SummarizeMethod",
                 "Microsoft.PowerFx.Core.Entities.TableDelegationInfo",
                 "Microsoft.PowerFx.Core.Entities.TopLevelAggregationCapabilities",
+                "Microsoft.PowerFx.Core.Entities.ColumnAliasingCapabilities",
                 "Microsoft.PowerFx.Core.Functions.Delegation.DelegationOperator",
                 "Microsoft.PowerFx.Core.Localization.ErrorResourceKey",
                 "Microsoft.PowerFx.Core.RenameDriver",

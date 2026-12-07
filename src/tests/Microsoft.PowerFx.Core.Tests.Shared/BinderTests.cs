@@ -1,30 +1,19 @@
 ﻿// Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Linq.Expressions;
-using System.Reflection.Metadata;
-using Microsoft.CodeAnalysis;
-using Microsoft.PowerFx.Core.App.Controls;
+using Microsoft.PowerFx.Core.App.ErrorContainers;
 using Microsoft.PowerFx.Core.Binding;
-using Microsoft.PowerFx.Core.Binding.BindInfo;
-using Microsoft.PowerFx.Core.Entities;
+using Microsoft.PowerFx.Core.Errors;
 using Microsoft.PowerFx.Core.Functions;
-using Microsoft.PowerFx.Core.Functions.Delegation;
-using Microsoft.PowerFx.Core.Functions.Delegation.DelegationMetadata;
-using Microsoft.PowerFx.Core.Glue;
 using Microsoft.PowerFx.Core.Localization;
-using Microsoft.PowerFx.Core.Parser;
+using Microsoft.PowerFx.Core.Tests.AssociatedDataSourcesTests;
 using Microsoft.PowerFx.Core.Tests.Helpers;
-using Microsoft.PowerFx.Core.Texl;
 using Microsoft.PowerFx.Core.Texl.Builtins;
 using Microsoft.PowerFx.Core.Types;
 using Microsoft.PowerFx.Core.Utils;
 using Microsoft.PowerFx.Syntax;
-using Microsoft.PowerFx.Tests;
 using Microsoft.PowerFx.Types;
 using Xunit;
 
@@ -120,6 +109,36 @@ namespace Microsoft.PowerFx.Core.Tests
         }
 
         [Fact]
+        public void TestUnliftabilityPropagatesThroughAsSource()
+        {
+            var config = new PowerFxConfig();
+            config.SymbolTable.AddVariable(
+                "x",
+                TableType.Empty().Add("Value", FormulaType.Number),
+                mutable: true);
+            config.AddFunction(new ClearFunction());
+
+            var engine = new Engine(config);
+            var parserOptions = new ParserOptions { AllowsSideEffects = true };
+            var checkResult = engine.Check(
+                "Clear(x); ForAll(Filter([1,2,3], First(x).Value = 0) As Target, Target.Value)",
+                parserOptions);
+
+            Assert.True(checkResult.IsSuccess);
+
+            var binding = checkResult.Binding;
+            var chain = Assert.IsType<VariadicOpNode>(binding.Top);
+            var forAll = Assert.IsType<CallNode>(chain.Children[1]);
+            var alias = Assert.IsType<AsNode>(forAll.Args.Children[0]);
+            var filter = Assert.IsType<CallNode>(alias.Left);
+            var predicate = filter.Args.Children[1];
+
+            Assert.True(binding.IsUnliftable(predicate));
+            Assert.True(binding.IsUnliftable(alias));
+            Assert.True(binding.IsUnliftable(forAll));
+        }
+
+        [Fact]
         public void TestImmutableNodesWithScopeVariable()
         {
             var config = new PowerFxConfig();
@@ -162,6 +181,189 @@ namespace Microsoft.PowerFx.Core.Tests
             var binding = checkResult.Binding;
 
             Assert.True(binding.ErrorContainer.HasErrorsInTree(binding.Top));
+        }
+
+        public class SimpleExpressionEngine : Engine
+        {
+            public SimpleExpressionEngine()
+                : base(new PowerFxConfig())
+            { 
+            }
+
+            private protected override BindingConfig GetDefaultBindingConfig(ParserOptions options, RecordType ruleScope = null)
+            {
+                return new BindingConfig(allowsSideEffects: options.AllowsSideEffects, numberIsFloat: options.NumberIsFloat, enforceSimpleExpressions: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("123")]
+        [InlineData("\"abc\"")]
+        [InlineData("Lower(\"abc\")")]
+        [InlineData("Trim(\"abc\")")]
+        [InlineData("Len(\"abc\")")]
+        [InlineData("Text(Value(\"abc\"))")]
+        [InlineData("If(true, 1, 2)")]
+        [InlineData("If(1=2, Color.Red, Color.Blue)")]
+        [InlineData("With({Value:1234}, Value > 1)")]
+        [InlineData("With({Value:1234}, ThisRecord.Value > 1)")]
+
+        // Boolean functions
+        [InlineData("Boolean(1)")]
+        [InlineData("Boolean(\"true\")")]
+        [InlineData("And(true, false)")]
+        [InlineData("Or(true, false)")]
+        [InlineData("Not(true)")]
+
+        // Char / UniChar
+        [InlineData("Char(65)")]
+        [InlineData("UniChar(65)")]
+
+        // Concatenate and string interpolation
+        [InlineData("Concatenate(\"Hello\", \" \", \"World\")")]
+        [InlineData("\"Hello \" & \"World\"")]
+
+        // DateTime functions
+        [InlineData("Date(2023, 1, 1)")]
+        [InlineData("Time(12, 30, 45)")]
+        [InlineData("DateTime(2023, 1, 1, 12, 30, 45)")]
+        [InlineData("Year(Date(2023, 1, 1))")]
+        [InlineData("Month(Date(2023, 1, 1))")]
+        [InlineData("Day(Date(2023, 1, 1))")]
+        [InlineData("Hour(Time(12, 30, 45))")]
+        [InlineData("Minute(Time(12, 30, 45))")]
+        [InlineData("Second(Time(12, 30, 45))")]
+        [InlineData("Weekday(Date(2023, 1, 1))")]
+        [InlineData("WeekNum(Date(2023, 1, 1))")]
+        [InlineData("DateValue(\"2023-01-01\")")]
+        [InlineData("TimeValue(\"12:30:45\")")]
+        [InlineData("DateTimeValue(\"2023-01-01T12:30:45\")")]
+
+        // Hex conversion
+        [InlineData("Dec2Hex(255)")]
+        [InlineData("Hex2Dec(\"FF\")")]
+
+        // Logical
+        [InlineData("And(true, true, true)")]
+        [InlineData("Or(false, false, true)")]
+
+        // Math
+        [InlineData("Pi()")]
+        [InlineData("1+2")]
+        [InlineData("1/2")]
+        [InlineData("With({Value:1234}, Value * 100)")]
+
+        // String manipulation
+        [InlineData("Replace(\"abcdef\", 1, 2, \"cd\")")]
+        [InlineData("Substitute(\"abcabc\", \"a\", \"x\")")]
+        [InlineData("Concat([\"a\",\"b\"], Value)")]
+        [InlineData("Left(\"Hello\", 3)")]
+        [InlineData("Right(\"Hello\", 3)")]
+        [InlineData("Mid(\"Hello\", 2, 3)")]
+
+        // More complex simple expressions
+        [InlineData("If(And(true, Not(false)), Concatenate(\"Hello\", \" \", \"World\"), \"Goodbye\")")]
+        [InlineData("Text(DateValue(\"2023-01-01\"), \"yyyy-MM-dd\")")]
+        [InlineData("Lower(Substitute(\"Hello World\", \" \", \"-\"))")]
+        [InlineData("Switch(1, 1, \"One\", 2, \"Two\", \"Other\")")]
+        public void TestExpressionSimpleConstraintValid(string expr)
+        {
+            var engine = new SimpleExpressionEngine();
+            var checkResult = engine.Check(expr);
+            Assert.True(checkResult.IsSuccess);
+        }
+
+        [Theory]
+        [InlineData("IfError(1/0, 1)")] // Note, IfError is always Async (consider changing that/adding a sync version)
+        [InlineData("Concat([1,2], IfError(1/Value,Value), \",\")")] // Concat with async inner expression should fail
+        [InlineData("Filter(tableVar, Value > 1)")]
+        [InlineData("Filter(tableVar, ThisRecord.Value > 1)")]
+        [InlineData("With(recordVar, Value > 1)")]
+        [InlineData("With(recordVar, ThisRecord.Value > 1)")]
+        [InlineData("AsType(ParseJson(\"Foo\"), Type(Text))")]
+        [InlineData("Split(\"foo\", \"f\")")]
+        [InlineData("Match(\"abc\", \"a\")")]
+        [InlineData("IsMatch(\"abc\", \"a\")")]
+        [InlineData("Left(\"Hello\", numericVar)")]
+        public void TestExpressionSimpleConstraintError(string expr)
+        {
+            var engine = new SimpleExpressionEngine();
+            engine.Config.SymbolTable.AddVariable("tableVar", new TableType(TestUtils.DT("*[Value:n]")));
+            engine.Config.SymbolTable.AddVariable("recordVar", new KnownRecordType(TestUtils.DT("![Value:n]")));
+            engine.Config.SymbolTable.AddVariable("numericVar", FormulaType.Number);
+            var checkResult = engine.Check(expr);
+            Assert.False(checkResult.IsSuccess);
+        }
+
+        [Fact]
+        public void TestBindIsTypeOverload()
+        {
+            var config = new PowerFxConfig();
+            config.SymbolTable.AddVariable("CDS", new TableType(TestUtils.DT("*[Name:s,Poly:P]")));
+            config.SymbolTable.AddEntity(new AccountsEntity());
+            config.SymbolTable.AddFunction(new IsTypeTestFunction());
+            var engine = new Engine(config);
+            var checkResult = engine.Check("IsType(First(CDS).Poly, Accounts)");
+            Assert.True(checkResult.IsSuccess);
+        }
+
+        private class IsTypeTestFunction : BuiltinFunction
+        {
+            public const string IsTypeInvariantFunctionName = "IsType";
+
+            public override bool IsAsync => true;
+
+            public override bool IsSelfContained => true;
+
+            public override bool SupportsParamCoercion => false;
+
+            public override bool IsRestrictedUDFName => true;
+
+            public IsTypeTestFunction()
+                : base(IsTypeInvariantFunctionName, (x) => "IsTypeTest", FunctionCategories.Table, DType.Boolean, 0, 2, 2, DType.Error /* Polymorphic type is checked in override */, DType.EmptyTable)
+            {
+            }
+
+            public override IEnumerable<TexlStrings.StringGetter[]> GetSignatures()
+            {
+                yield return new[] { TexlStrings.IsTypeArg1, TexlStrings.IsTypeArg2 };
+            }
+
+            public override void CheckSemantics(TexlBinding binding, TexlNode[] args, DType[] argTypes, IErrorContainer errors)
+            {
+                Contracts.AssertValue(args);
+                Contracts.AssertAllValues(args);
+                Contracts.AssertValue(argTypes);
+                Contracts.Assert(args.Length == 2);
+                Contracts.Assert(argTypes.Length == 2);
+                Contracts.AssertValue(errors);
+
+                // Check if first argument is poly type or an activity pointer
+                if (!argTypes[0].IsPolymorphic && !argTypes[0].IsActivityPointer)
+                {
+                    errors.EnsureError(DocumentErrorSeverity.Severe, args[0], TexlStrings.ErrBadType_ExpectedType_ProvidedType, nameof(DKind.Polymorphic), argTypes[0].GetKindString());
+                    return;
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData("Copilot(\"abc\")", "s")]
+        [InlineData("Copilot(\"abc\", \"def\")", "s")]
+        [InlineData("Copilot(\"abc\", {a:\"def\"})", "s")]
+        [InlineData("Copilot(\"abc\", \"context\", Number)", "n")]
+        [InlineData("Copilot(\"abc\", \"context\", Text)", "s")]
+        [InlineData("Copilot(\"abc\", \"context\", Type({a:Number,b:Text}))", "![a:n,b:s]")]
+        [InlineData("Copilot(\"abc\", \"context\", Type([{a:Number,b:Text}]))", "*[a:n,b:s]")]
+        public void TestCopilotFunction(string expr, string expectedType)
+        {
+            var config = new PowerFxConfig();
+            config.SymbolTable.AddFunction(new CopilotFunction());
+            var engine = new Engine(config, UDTTestHelper.TestTypesWithNumberTypeIsFloat);
+
+            var checkResult = engine.Check(expr);
+            Assert.True(checkResult.IsSuccess);
+            Assert.Equal(TestUtils.DT(expectedType), checkResult.ReturnType._type);
         }
     }
 }

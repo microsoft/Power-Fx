@@ -21,6 +21,7 @@ using Xunit.Abstractions;
 
 namespace Microsoft.PowerFx.Connectors.Tests
 {
+#pragma warning disable CS0618 // Type or member is obsolete https://github.com/microsoft/Power-Fx/issues/2940
     public class PowerPlatformTabularTests
     {
         private readonly ITestOutputHelper _output;
@@ -291,9 +292,10 @@ namespace Microsoft.PowerFx.Connectors.Tests
             await connectorTable.InitAsync(client, $"/apim/sql/{connectionId}", CancellationToken.None, logger);
             Assert.True(connectorTable.IsInitialized);
 
-#pragma warning disable CS0618 // Type or member is obsolete
+//#pragma warning disable CS0618 // Type or member is obsolete
             Assert.True(connectorTable.DelegationInfo.CountCapabilities.IsCountableTable());
-#pragma warning restore CS0618 // Type or member is obsolete
+
+//#pragma warning restore CS0618 // Type or member is obsolete
         }
 
         [Fact]
@@ -485,9 +487,11 @@ namespace Microsoft.PowerFx.Connectors.Tests
             Assert.Single(ads);
 
             DataSourceInfo dsi = Assert.IsType<DataSourceInfo>(ads.First());
-#pragma warning disable CS0618 // Type or member is obsolete
+
+//#pragma warning disable CS0618 // Type or member is obsolete
             Assert.True(dsi.DelegationInfo.SupportsJoinFunction);
-#pragma warning restore CS0618 // Type or member is obsolete
+
+//#pragma warning restore CS0618 // Type or member is obsolete
         }
 
         [Fact]
@@ -866,7 +870,7 @@ namespace Microsoft.PowerFx.Connectors.Tests
             CdpDataSource cds = new CdpDataSource("default");
 
             testConnector.SetResponseFromFiles(@"Responses\SF GetDatasetsMetadata.json", @"Responses\SF GetTables.json");
-            IEnumerable<CdpTable> tables = await cds.GetTablesAsync(client, $" / apim/salesforce/{connectionId}", CancellationToken.None, logger);
+            IEnumerable<CdpTable> tables = await cds.GetTablesAsync(client, $"/apim/salesforce/{connectionId}", CancellationToken.None, logger);
             CdpTable connectorTable = tables.First(t => t.DisplayName == "Accounts");
 
             testConnector.SetResponseFromFile(@"Responses\SF GetSchema.json");
@@ -888,9 +892,10 @@ namespace Microsoft.PowerFx.Connectors.Tests
 
         private static IEnumerable<string> GetPrimaryKeyNames(RecordType rt)
         {
-#pragma warning disable CS0618 // Type or member is obsolete
+//#pragma warning disable CS0618 // Type or member is obsolete
             rt.TryGetPrimaryKeyFieldName(out IEnumerable<string> primaryKeyNames);
-#pragma warning restore CS0618 // Type or member is obsolete
+
+//#pragma warning restore CS0618 // Type or member is obsolete
             return primaryKeyNames;
         }
 
@@ -902,10 +907,20 @@ namespace Microsoft.PowerFx.Connectors.Tests
             var engine = new RecalcEngine(config);
 
             ConsoleLogger logger = new ConsoleLogger(_output);
-            using var httpClient = new HttpClient(testConnector);
             string connectionId = "3b997639fd9c4d808ecf723eb4b55c64";
             string jwt = "eyJ0eXAiOiJKV...";
-            using var client = new PowerPlatformConnectorClient("tip1-shared.azure-apim.net", "e48a52f5-3dfe-e2f6-bc0b-155d32baa44c", connectionId, () => jwt, httpClient) { SessionId = "8e67ebdc-d402-455a-b33a-304820832383" };
+            var (handler, baseUri) = PowerPlatformConnectorHelper.FromBaseUrl(
+                "tip1-shared.azure-apim.net",
+                "e48a52f5-3dfe-e2f6-bc0b-155d32baa44c",
+                connectionId,
+                async (CancellationToken ct) => jwt,
+                testConnector,
+                sessionId: "8e67ebdc-d402-455a-b33a-304820832383");
+
+            using var client = new HttpClient(handler)
+            {
+                BaseAddress = baseUri
+            };
 
             testConnector.SetResponseFromFile(@"Responses\SF GetDatasetsMetadata.json");
             DatasetMetadata dm = await CdpDataSource.GetDatasetsMetadataAsync(client, $"/apim/salesforce/{connectionId}", CancellationToken.None, logger);
@@ -1007,58 +1022,10 @@ namespace Microsoft.PowerFx.Connectors.Tests
             Assert.Equal("User", externalTableName);
             Assert.Null(foreignKey); // Always the case with SalesForce
 
-            testConnector.SetResponseFromFile(@"Responses\SF GetSchema Users.json");
             b = sfTable.RecordType.TryGetFieldType("OwnerId", out FormulaType ownerIdType);
 
             Assert.True(b);
-            CdpRecordType userTable = Assert.IsType<CdpRecordType>(ownerIdType);
-
-            Assert.False((CdpRecordType)sfTable.RecordType is null);
-            Assert.False(userTable is null);
-
-            // External relationship table name
-            Assert.Equal("User", userTable.TableSymbolName);
-
-            Assert.Equal<object>(
-                "r![AboutMe`'About Me':s, AccountId`'Account ID'[Account]:~Account:s, Alias:s, BadgeText`'User Photo badge text overlay':s, BannerPhotoUrl`'Url for banner photo':s, CallCenterId`'Call " +
-                "Center ID':s, City:s, CommunityNickname`Nickname:s, CompanyName`'Company Name':s, ContactId`'Contact ID'[Contact]:~Contact:s, Country:s, CreatedById`'Created By ID'[User]:~User:s, CreatedDate`'Created " +
-                "Date':d, DefaultGroupNotificationFrequency`'Default Notification Frequency when Joining Groups':l, DelegatedApproverId`'Delegated Approver ID':s, Department:s, DigestFrequency`'Chatter " +
-                "Email Highlights Frequency':l, Division:s, Email:s, EmailEncodingKey`'Email Encoding':l, EmailPreferencesAutoBcc`AutoBcc:b, EmailPreferencesAutoBccStayInTouch`AutoBccStayInTouch:b, " +
-                "EmailPreferencesStayInTouchReminder`StayInTouchReminder:b, EmployeeNumber`'Employee Number':s, Extension:s, Fax:s, FederationIdentifier`'SAML Federation ID':s, FirstName`'First Name':s, " +
-                "ForecastEnabled`'Allow Forecasting':b, FullPhotoUrl`'Url for full-sized Photo':s, GeocodeAccuracy`'Geocode Accuracy':l, Id`'User ID':s, IsActive`Active:b, IsExtIndicatorVisible`'Show " +
-                "external indicator':b, IsProfilePhotoActive`'Has Profile Photo':b, LanguageLocaleKey`Language:l, LastLoginDate`'Last Login':d, LastModifiedById`'Last Modified By ID'[User]:~User:s, " +
-                "LastModifiedDate`'Last Modified Date':d, LastName`'Last Name':s, LastPasswordChangeDate`'Last Password Change or Reset':d, LastReferencedDate`'Last Referenced Date':d, LastViewedDate`'Last " +
-                "Viewed Date':d, Latitude:w, LocaleSidKey`Locale:l, Longitude:w, ManagerId`'Manager ID'[User]:~User:s, MediumBannerPhotoUrl`'Url for Android banner photo':s, MediumPhotoUrl`'Url for " +
-                "medium profile photo':s, MiddleName`'Middle Name':s, MobilePhone`Mobile:s, Name`'Full Name':s, OfflinePdaTrialExpirationDate`'Sales Anywhere Trial Expiration Date':d, OfflineTrialExpirationDate`'Offlin" +
-                "e Edition Trial Expiration Date':d, OutOfOfficeMessage`'Out of office message':s, Phone:s, PostalCode`'Zip/Postal Code':s, ProfileId`'Profile ID'[Profile]:~Profile:s, ReceivesAdminInfoEmails`'Admin " +
-                "Info Emails':b, ReceivesInfoEmails`'Info Emails':b, SenderEmail`'Email Sender Address':s, SenderName`'Email Sender Name':s, Signature`'Email Signature':s, SmallBannerPhotoUrl`'Url for " +
-                "IOS banner photo':s, SmallPhotoUrl`Photo:s, State`'State/Province':s, StayInTouchNote`'Stay-in-Touch Email Note':s, StayInTouchSignature`'Stay-in-Touch Email Signature':s, StayInTouchSubject`'Stay-in-T" +
-                "ouch Email Subject':s, Street:s, Suffix:s, SystemModstamp`'System Modstamp':d, TimeZoneSidKey`'Time Zone':l, Title:s, UserPermissionsAvantgoUser`'AvantGo User':b, UserPermissionsCallCenterAutoLogin`'Au" +
-                "to-login To Call Center':b, UserPermissionsInteractionUser`'Flow User':b, UserPermissionsKnowledgeUser`'Knowledge User':b, UserPermissionsLiveAgentUser`'Chat User':b, UserPermissionsMarketingUser`'Mark" +
-                "eting User':b, UserPermissionsMobileUser`'Apex Mobile User':b, UserPermissionsOfflineUser`'Offline User':b, UserPermissionsSFContentUser`'Salesforce CRM Content User':b, UserPermissionsSupportUser`'Ser" +
-                "vice Cloud User':b, UserPreferencesActivityRemindersPopup`ActivityRemindersPopup:b, UserPreferencesApexPagesDeveloperMode`ApexPagesDeveloperMode:b, UserPreferencesCacheDiagnostics`CacheDiagnostics:b, " +
-                "UserPreferencesCreateLEXAppsWTShown`CreateLEXAppsWTShown:b, UserPreferencesDisCommentAfterLikeEmail`DisCommentAfterLikeEmail:b, UserPreferencesDisMentionsCommentEmail`DisMentionsCommentEmail:b, " +
-                "UserPreferencesDisProfPostCommentEmail`DisProfPostCommentEmail:b, UserPreferencesDisableAllFeedsEmail`DisableAllFeedsEmail:b, UserPreferencesDisableBookmarkEmail`DisableBookmarkEmail:b, " +
-                "UserPreferencesDisableChangeCommentEmail`DisableChangeCommentEmail:b, UserPreferencesDisableEndorsementEmail`DisableEndorsementEmail:b, UserPreferencesDisableFileShareNotificationsForApi`DisableFileSha" +
-                "reNotificationsForApi:b, UserPreferencesDisableFollowersEmail`DisableFollowersEmail:b, UserPreferencesDisableLaterCommentEmail`DisableLaterCommentEmail:b, UserPreferencesDisableLikeEmail`DisableLikeEma" +
-                "il:b, UserPreferencesDisableMentionsPostEmail`DisableMentionsPostEmail:b, UserPreferencesDisableMessageEmail`DisableMessageEmail:b, UserPreferencesDisableProfilePostEmail`DisableProfilePostEmail:b, " +
-                "UserPreferencesDisableSharePostEmail`DisableSharePostEmail:b, UserPreferencesEnableAutoSubForFeeds`EnableAutoSubForFeeds:b, UserPreferencesEventRemindersCheckboxDefault`EventRemindersCheckboxDefault:b," +
-                " UserPreferencesExcludeMailAppAttachments`ExcludeMailAppAttachments:b, UserPreferencesFavoritesShowTopFavorites`FavoritesShowTopFavorites:b, UserPreferencesFavoritesWTShown`FavoritesWTShown:b, " +
-                "UserPreferencesGlobalNavBarWTShown`GlobalNavBarWTShown:b, UserPreferencesGlobalNavGridMenuWTShown`GlobalNavGridMenuWTShown:b, UserPreferencesHideBiggerPhotoCallout`HideBiggerPhotoCallout:b, " +
-                "UserPreferencesHideCSNDesktopTask`HideCSNDesktopTask:b, UserPreferencesHideCSNGetChatterMobileTask`HideCSNGetChatterMobileTask:b, UserPreferencesHideChatterOnboardingSplash`HideChatterOnboardingSplash:" +
-                "b, UserPreferencesHideEndUserOnboardingAssistantModal`HideEndUserOnboardingAssistantModal:b, UserPreferencesHideLightningMigrationModal`HideLightningMigrationModal:b, UserPreferencesHideS1BrowserUI`Hid" +
-                "eS1BrowserUI:b, UserPreferencesHideSecondChatterOnboardingSplash`HideSecondChatterOnboardingSplash:b, UserPreferencesHideSfxWelcomeMat`HideSfxWelcomeMat:b, UserPreferencesLightningExperiencePreferred`L" +
-                "ightningExperiencePreferred:b, UserPreferencesPathAssistantCollapsed`PathAssistantCollapsed:b, UserPreferencesPreviewLightning`PreviewLightning:b, UserPreferencesRecordHomeReservedWTShown`RecordHomeRes" +
-                "ervedWTShown:b, UserPreferencesRecordHomeSectionCollapseWTShown`RecordHomeSectionCollapseWTShown:b, UserPreferencesReminderSoundOff`ReminderSoundOff:b, UserPreferencesShowCityToExternalUsers`ShowCityTo" +
-                "ExternalUsers:b, UserPreferencesShowCityToGuestUsers`ShowCityToGuestUsers:b, UserPreferencesShowCountryToExternalUsers`ShowCountryToExternalUsers:b, UserPreferencesShowCountryToGuestUsers`ShowCountryTo" +
-                "GuestUsers:b, UserPreferencesShowEmailToExternalUsers`ShowEmailToExternalUsers:b, UserPreferencesShowEmailToGuestUsers`ShowEmailToGuestUsers:b, UserPreferencesShowFaxToExternalUsers`ShowFaxToExternalUs" +
-                "ers:b, UserPreferencesShowFaxToGuestUsers`ShowFaxToGuestUsers:b, UserPreferencesShowManagerToExternalUsers`ShowManagerToExternalUsers:b, UserPreferencesShowManagerToGuestUsers`ShowManagerToGuestUsers:b" +
-                ", UserPreferencesShowMobilePhoneToExternalUsers`ShowMobilePhoneToExternalUsers:b, UserPreferencesShowMobilePhoneToGuestUsers`ShowMobilePhoneToGuestUsers:b, UserPreferencesShowPostalCodeToExternalUsers`" +
-                "ShowPostalCodeToExternalUsers:b, UserPreferencesShowPostalCodeToGuestUsers`ShowPostalCodeToGuestUsers:b, UserPreferencesShowProfilePicToGuestUsers`ShowProfilePicToGuestUsers:b, UserPreferencesShowState" +
-                "ToExternalUsers`ShowStateToExternalUsers:b, UserPreferencesShowStateToGuestUsers`ShowStateToGuestUsers:b, UserPreferencesShowStreetAddressToExternalUsers`ShowStreetAddressToExternalUsers:b, " +
-                "UserPreferencesShowStreetAddressToGuestUsers`ShowStreetAddressToGuestUsers:b, UserPreferencesShowTitleToExternalUsers`ShowTitleToExternalUsers:b, UserPreferencesShowTitleToGuestUsers`ShowTitleToGuestUs" +
-                "ers:b, UserPreferencesShowWorkPhoneToExternalUsers`ShowWorkPhoneToExternalUsers:b, UserPreferencesShowWorkPhoneToGuestUsers`ShowWorkPhoneToGuestUsers:b, UserPreferencesSortFeedByComment`SortFeedByComme" +
-                "nt:b, UserPreferencesTaskRemindersCheckboxDefault`TaskRemindersCheckboxDefault:b, UserRoleId`'Role ID'[UserRole]:~UserRole:s, UserType`'User Type':l, Username:s]", userTable.ToStringWithDisplayNames());
+            Assert.IsType<StringType>(ownerIdType);
 
             // Missing field
             b = sfTable.RecordType.TryGetFieldType("XYZ", out FormulaType xyzType);
@@ -1086,7 +1053,6 @@ namespace Microsoft.PowerFx.Connectors.Tests
             Assert.Equal("001DR00001Xj1YmYAJ", accountId.Value);
 
             Assert.Equal("Id", string.Join("|", GetPrimaryKeyNames(sfTable.RecordType)));
-            Assert.Equal("Id", string.Join("|", GetPrimaryKeyNames(userTable)));
         }
 
         [Fact]
@@ -1288,6 +1254,95 @@ namespace Microsoft.PowerFx.Connectors.Tests
             Assert.Equal("priority (tickets), status (tickets), type (tickets)", string.Join(", ", connectorTable.OptionSets.Select(os => os.EntityName.Value).OrderBy(x => x)));
 
             Assert.Equal("id", string.Join("|", GetPrimaryKeyNames(zdTable.RecordType)));
+        }
+
+        // Regression tests for https://github.com/microsoft/Power-Fx/issues/2893:
+        // CdpTable.GetResult previously silently produced a null TableValue when the CDP
+        // response did not contain a recognizable 'value' field, causing a generic
+        // NullReferenceException downstream. These tests verify that a descriptive
+        // PowerFxConnectorException is thrown instead.
+        [Fact]
+        public async Task SQL_CdpTabular_GetItems_MissingValueField_ThrowsDescriptiveException()
+        {
+            using var testConnector = new LoggingTestServer(null, _output);
+            var config = new PowerFxConfig(Features.PowerFxV1);
+            var engine = new RecalcEngine(config);
+
+            ConsoleLogger logger = new ConsoleLogger(_output);
+            using var httpClient = new HttpClient(testConnector);
+            string connectionId = "c1a4e9f52ec94d55bb82f319b3e33a6a";
+            string jwt = "eyJ0eXAiOiJKV1QiL...";
+            using var client = new PowerPlatformConnectorClient("firstrelease-003.azure-apihub.net", "49970107-0806-e5a7-be5e-7c60e2750f01", connectionId, () => jwt, httpClient) { SessionId = "8e67ebdc-d402-455a-b33a-304820832383" };
+
+            testConnector.SetResponseFromFiles(
+                @"Responses\SQL GetDatasetsMetadata.json",
+                @"Responses\SQL GetTables.json",
+                @"Responses\SQL Server Load Customers DB.json",
+                @"Responses\SQL GetRelationships SampleDB.json");
+
+            CdpDataSource cds = new CdpDataSource("pfxdev-sql.database.windows.net,connectortest", ConnectorSettings.NewCDPConnectorSettings());
+            IEnumerable<CdpTable> tables = await cds.GetTablesAsync(client, $"/apim/sql/{connectionId}", CancellationToken.None, logger);
+            CdpTable connectorTable = tables.First(t => t.DisplayName == "Customers");
+            await connectorTable.InitAsync(client, $"/apim/sql/{connectionId}", CancellationToken.None, logger);
+
+            CdpTableValue tableValue = connectorTable.GetTableValue();
+            SymbolValues symbolValues = new SymbolValues().Add("Customers", tableValue);
+            RuntimeConfig rc = new RuntimeConfig(symbolValues).AddService<ConnectorLogger>(logger);
+
+            // Response intentionally omits the 'value' field that CdpTable.GetResult expects.
+            testConnector.SetResponse("{\"@odata.context\":\"https://example/$metadata#datasets/tables/items\"}");
+
+            string expr = @"First(Customers).Name";
+            CheckResult check = engine.Check(expr, options: new ParserOptions() { AllowsSideEffects = true }, symbolTable: symbolValues.SymbolTable);
+            Assert.True(check.IsSuccess);
+
+            PowerFxConnectorException ex = await Assert.ThrowsAsync<PowerFxConnectorException>(async () =>
+                await check.GetEvaluator().EvalAsync(CancellationToken.None, rc));
+
+            Assert.Contains("'value'", ex.Message);
+            Assert.Contains("Customers", ex.Message);
+        }
+
+        [Fact]
+        public async Task SQL_CdpTabular_GetItems_ValueFieldWrongType_ThrowsDescriptiveException()
+        {
+            using var testConnector = new LoggingTestServer(null, _output);
+            var config = new PowerFxConfig(Features.PowerFxV1);
+            var engine = new RecalcEngine(config);
+
+            ConsoleLogger logger = new ConsoleLogger(_output);
+            using var httpClient = new HttpClient(testConnector);
+            string connectionId = "c1a4e9f52ec94d55bb82f319b3e33a6a";
+            string jwt = "eyJ0eXAiOiJKV1QiL...";
+            using var client = new PowerPlatformConnectorClient("firstrelease-003.azure-apihub.net", "49970107-0806-e5a7-be5e-7c60e2750f01", connectionId, () => jwt, httpClient) { SessionId = "8e67ebdc-d402-455a-b33a-304820832383" };
+
+            testConnector.SetResponseFromFiles(
+                @"Responses\SQL GetDatasetsMetadata.json",
+                @"Responses\SQL GetTables.json",
+                @"Responses\SQL Server Load Customers DB.json",
+                @"Responses\SQL GetRelationships SampleDB.json");
+
+            CdpDataSource cds = new CdpDataSource("pfxdev-sql.database.windows.net,connectortest", ConnectorSettings.NewCDPConnectorSettings());
+            IEnumerable<CdpTable> tables = await cds.GetTablesAsync(client, $"/apim/sql/{connectionId}", CancellationToken.None, logger);
+            CdpTable connectorTable = tables.First(t => t.DisplayName == "Customers");
+            await connectorTable.InitAsync(client, $"/apim/sql/{connectionId}", CancellationToken.None, logger);
+
+            CdpTableValue tableValue = connectorTable.GetTableValue();
+            SymbolValues symbolValues = new SymbolValues().Add("Customers", tableValue);
+            RuntimeConfig rc = new RuntimeConfig(symbolValues).AddService<ConnectorLogger>(logger);
+
+            // Response provides 'value' as a scalar string, not a table.
+            testConnector.SetResponse("{\"@odata.context\":\"https://example/$metadata#datasets/tables/items\",\"value\":\"not-a-table\"}");
+
+            string expr = @"First(Customers).Name";
+            CheckResult check = engine.Check(expr, options: new ParserOptions() { AllowsSideEffects = true }, symbolTable: symbolValues.SymbolTable);
+            Assert.True(check.IsSuccess);
+
+            PowerFxConnectorException ex = await Assert.ThrowsAsync<PowerFxConnectorException>(async () =>
+                await check.GetEvaluator().EvalAsync(CancellationToken.None, rc));
+
+            Assert.Contains("'value'", ex.Message);
+            Assert.Contains("Customers", ex.Message);
         }
     }
 

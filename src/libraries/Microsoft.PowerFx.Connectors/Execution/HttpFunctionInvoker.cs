@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -27,6 +28,7 @@ namespace Microsoft.PowerFx.Connectors
         private readonly HttpMessageInvoker _httpClient;
         private readonly ConnectorFunction _function;
         private readonly bool _returnRawResults;
+        private readonly bool _allowPrimitiveValuesForObjectTypes;
         private readonly ConnectorLogger _logger;
 
         public HttpFunctionInvoker(ConnectorFunction function, BaseRuntimeConnectorContext runtimeContext)
@@ -35,6 +37,7 @@ namespace Microsoft.PowerFx.Connectors
             _httpClient = runtimeContext.GetInvoker(function.Namespace);
             _returnRawResults = runtimeContext.ReturnRawResults;
             _logger = runtimeContext.ExecutionLogger;
+            _allowPrimitiveValuesForObjectTypes = runtimeContext.AllowPrimitiveValuesForObjectTypes;
         }
 
         [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "False positive")]
@@ -91,7 +94,7 @@ namespace Microsoft.PowerFx.Connectors
                 if (incomingParameters.TryGetValue(param.Name, out FormulaValue paramValue) ||
                     _function.GlobalContext.ConnectorValues?.TryGetValue(param.Name, out paramValue) == true)
                 {
-                    var valueStr = paramValue?.ToObject()?.ToString() ?? string.Empty;
+                    var valueStr = FormatParameterValue(paramValue, param.Schema?.Format, utcConverter);
 
                     if (param.GetDoubleEncoding())
                     {
@@ -112,7 +115,7 @@ namespace Microsoft.PowerFx.Connectors
                             break;
 
                         case ParameterLocation.Header:
-                            if (param.Name == "Content-Type")
+                            if (string.Equals(param.Name, "Content-Type", StringComparison.OrdinalIgnoreCase))
                             {
                                 contentType = valueStr;
                             }
@@ -204,6 +207,50 @@ namespace Microsoft.PowerFx.Connectors
             }
 
             return request;
+        }
+
+        /// <summary>
+        /// Formats a FormulaValue as a string for use in query, path, or header parameters.
+        /// DateTime and Date values are formatted using ISO 8601 to ensure correct wire format,
+        /// rather than relying on culture-dependent DateTime.ToString().
+        /// </summary>
+        internal static string FormatParameterValue(FormulaValue paramValue, string schemaFormat, IConvertToUTC utcConverter)
+        {
+            if (paramValue == null || paramValue is BlankValue)
+            {
+                return string.Empty;
+            }
+
+            if (paramValue is DateTimeValue dtv)
+            {
+                if (schemaFormat == "date-no-tz")
+                {
+                    // Intentionally accessing the raw DateTime via PrimitiveValue<DateTime>.Value
+                    // (bypassing DateTimeValue.Value which is marked [Obsolete] in favor of GetConvertedValue).
+                    // For "date-no-tz" schema format, the value carries no timezone semantics, so we need
+                    // the unconverted DateTime as-is — GetConvertedValue would incorrectly apply a timezone shift.
+                    return ((PrimitiveValue<DateTime>)dtv).Value.ToString(
+                        FormulaValueSerializer.DateTimeFormat,
+                        CultureInfo.InvariantCulture);
+                }
+
+                // Default for DateTimeValue: convert to UTC and use ISO 8601 format
+                // Covers "date-time" and any other/missing format
+                DateTime utcDt = utcConverter != null
+                    ? utcConverter.ToUTC(dtv)
+                    : dtv.GetConvertedValue(TimeZoneInfo.Utc);
+
+                return utcDt.ToString(
+                    FormulaValueSerializer.UtcDateTimeFormat,
+                    CultureInfo.InvariantCulture);
+            }
+
+            if (paramValue is DateValue dv)
+            {
+                return dv.GetConvertedValue(null).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+
+            return paramValue.ToObject()?.ToString() ?? string.Empty;
         }
 
         public Dictionary<string, FormulaValue> ConvertToNamedParameters(IReadOnlyList<FormulaValue> args)
@@ -366,10 +413,10 @@ namespace Microsoft.PowerFx.Connectors
 
                 serializer = ct switch
                 {
-                    OpenApiExtensions.ContentType_XWwwFormUrlEncoded => new OpenApiFormUrlEncoder(utcConverter, schemaLessBody, cancellationToken),
-                    OpenApiExtensions.ContentType_TextPlain => new OpenApiTextSerializer(utcConverter, schemaLessBody, cancellationToken),
-                    OpenApiExtensions.ContentType_Multipart => new OpenApiMultipart(utcConverter, schemaLessBody, cancellationToken),
-                    _ => new OpenApiJsonSerializer(utcConverter, schemaLessBody, cancellationToken)
+                    OpenApiExtensions.ContentType_XWwwFormUrlEncoded => new OpenApiFormUrlEncoder(utcConverter, schemaLessBody, cancellationToken, _allowPrimitiveValuesForObjectTypes),
+                    OpenApiExtensions.ContentType_TextPlain => new OpenApiTextSerializer(utcConverter, schemaLessBody, cancellationToken, _allowPrimitiveValuesForObjectTypes),
+                    OpenApiExtensions.ContentType_Multipart => new OpenApiMultipart(utcConverter, schemaLessBody, cancellationToken, _allowPrimitiveValuesForObjectTypes),
+                    _ => new OpenApiJsonSerializer(utcConverter, schemaLessBody, cancellationToken, _allowPrimitiveValuesForObjectTypes)
                 };
 
                 serializer.StartSerialization(referenceId);
@@ -406,11 +453,17 @@ namespace Microsoft.PowerFx.Connectors
             // response.Content could be a ByteArrayContent
             // we'll need to use _mediaKind to correctly create an Fx Image or Blob in this case
             // when MediaKind.NotBinary is used, we'll always return a string (used for dynamic intellisense)
+            var statusCode = (int)response.StatusCode;
+            var returnBlob = _function.ReturnType is BlobType;
+            if (statusCode < 300 && returnBlob && response?.Content != null)
+            {
+                var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                return FormulaValue.NewBlob(bytes);
+            }
+
             var text = response?.Content == null
                             ? string.Empty
                             : await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-
-            var statusCode = (int)response.StatusCode;
 
 #if RECORD_RESULTS
             if (response.RequestMessage.Headers.TryGetValues("x-ms-request-url", out IEnumerable<string> urlHeader) &&
@@ -470,7 +523,7 @@ namespace Microsoft.PowerFx.Connectors
 
             if (throwOnError)
             {
-                throw new HttpRequestException($"Http Status Error {statusCode}{reasonPhrase}: {text}");
+                throw new HttpRequestException($"Http Status Error {statusCode}{reasonPhrase}");
             }
 
             return FormulaValue.NewError(
@@ -478,7 +531,7 @@ namespace Microsoft.PowerFx.Connectors
                     {
                         Kind = ErrorKind.Network,
                         Severity = ErrorSeverity.Critical,
-                        Message = $"The server returned an HTTP error with code {statusCode}{reasonPhrase}. Response: {text}"
+                        Message = $"The server returned an HTTP error with code {statusCode}{reasonPhrase}."
                     },
                     _function.ReturnType);
         }
@@ -517,11 +570,11 @@ namespace Microsoft.PowerFx.Connectors
 
             if ((int)response.StatusCode >= 300)
             {
-                _logger?.LogError($"In {nameof(HttpFunctionInvoker)}.{nameof(ExecuteHttpRequest)}, response status code: {(int)response.StatusCode} {response.StatusCode}");
+                _logger?.LogWarning($"In Power Fx {nameof(HttpFunctionInvoker)}.{nameof(ExecuteHttpRequest)}, response status code: {(int)response.StatusCode} {response.StatusCode}");
             }
             else
             {
-                _logger?.LogInformation($"In {nameof(HttpFunctionInvoker)}.{nameof(ExecuteHttpRequest)}, response status code: {(int)response.StatusCode} {response.StatusCode}");
+                _logger?.LogInformation($"In Power Fx {nameof(HttpFunctionInvoker)}.{nameof(ExecuteHttpRequest)}, response status code: {(int)response.StatusCode} {response.StatusCode}");
             }
 
             return await DecodeResponseAsync(response, returnTypeOverride, throwOnError).ConfigureAwait(false);

@@ -15,6 +15,7 @@ using Xunit.Abstractions;
 
 namespace Microsoft.PowerFx.Connectors.Tests
 {
+#pragma warning disable CS0618 // Type or member is obsolete https://github.com/microsoft/Power-Fx/issues/2940
     public sealed class CDPDelegationTests : IAsyncLifetime, IDisposable
     {
         private LoggingTestServer _server;
@@ -173,7 +174,7 @@ namespace Microsoft.PowerFx.Connectors.Tests
                 throw new NotImplementedException();
             }
 
-            public override string GetODataQueryString()
+            public override string GetODataQueryString(DelegationRuntimeConfig delegationRuntimeConfig)
             {
                 if (string.IsNullOrEmpty(_odata))
                 {
