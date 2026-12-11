@@ -14,6 +14,8 @@ namespace Microsoft.PowerFx
 {
     /// <summary>
     /// Information about a built-in function.
+    /// This is a small public view over the internal <see cref="TexlFunction"/>, which Power Apps still uses directly.
+    /// Add members deliberately; do not expose the internal function.
     /// </summary>
     [ThreadSafeImmutable]
     [DebuggerDisplay("{Name}")]

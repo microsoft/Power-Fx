@@ -167,6 +167,8 @@ namespace Microsoft.PowerFx
         }
 
         // Build the public object from an internal error object. 
+        // This is a projection, not a wrapper: IDocumentError carries more (entity context, inner errors,
+        // fix suggestions) that Power Apps uses and that is deliberately not part of the public surface.
         internal static ExpressionError New(IDocumentError error)
         {
             return new ExpressionError
