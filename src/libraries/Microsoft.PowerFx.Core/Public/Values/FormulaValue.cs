@@ -91,6 +91,13 @@ namespace Microsoft.PowerFx.Types
             return false;
         }
 
+        /// <summary>
+        /// Gets this value as a Boolean, treating <see cref="BlankValue"/> as false.
+        /// </summary>
+        /// <remarks>
+        /// False is a pragmatic default for hosts consuming missing values. Check for
+        /// <see cref="BlankValue"/> before extraction if missing must remain distinct from false.
+        /// </remarks>
         public bool AsBoolean()
         {
             if (this is BlankValue)
@@ -109,6 +116,13 @@ namespace Microsoft.PowerFx.Types
             throw new InvalidOperationException($"Can't coerce to boolean from {this.Type._type.GetKindString()}");
         }
 
+        /// <summary>
+        /// Gets this numeric value as a double, treating <see cref="BlankValue"/> as zero.
+        /// </summary>
+        /// <remarks>
+        /// Zero is a pragmatic default for hosts consuming missing values. Check for
+        /// <see cref="BlankValue"/> before extraction if missing must remain distinct from zero.
+        /// </remarks>
         public double AsDouble()
         {
             if (this is BlankValue)
@@ -131,6 +145,13 @@ namespace Microsoft.PowerFx.Types
             throw new InvalidOperationException($"Can't coerce to double from {this.Type._type.GetKindString()}");
         }
 
+        /// <summary>
+        /// Gets this numeric value as a decimal, treating <see cref="BlankValue"/> as zero.
+        /// </summary>
+        /// <remarks>
+        /// Zero is a pragmatic default for hosts consuming missing values. Check for
+        /// <see cref="BlankValue"/> before extraction if missing must remain distinct from zero.
+        /// </remarks>
         public decimal AsDecimal()
         {
             if (this is BlankValue)

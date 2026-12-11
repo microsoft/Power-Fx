@@ -15,6 +15,10 @@ namespace Microsoft.PowerFx
         /// <summary>
         /// Provides a human-friendly representation of a FormulaValue value.
         /// </summary>
+        /// <remarks>
+        /// Compact output can omit type information and may not be sufficient to restore
+        /// the original value. Leave this false when serializing values for restoration.
+        /// </remarks>
         public bool UseCompactRepresentation { get; set; }
     }
 }
