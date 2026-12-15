@@ -37,6 +37,10 @@ namespace Microsoft.PowerFx.Types
         /// Records convert to a strongly typed or dynamic object so field notation works. 
         /// Tables convert to an enumerable of records. 
         /// </summary>
+        /// <remarks>
+        /// Reliable for primitives, not for compound values (a failable TryToObject would have
+        /// been better). Don't build new semantics, such as equality, on it.
+        /// </remarks>
         /// <returns></returns>
         public abstract object ToObject();
 

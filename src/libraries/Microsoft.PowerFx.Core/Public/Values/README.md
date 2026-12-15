@@ -143,6 +143,38 @@ record/table serialization policy or proof of its current implementation. Do not
 generalize the base serializer's field/row traversal into a guarantee that every
 host-backed value can be stored and restored without additional context.
 
+## Extending values
+
+Maintainer-stated: hosts extend values only by subclassing `RecordValue` and
+`TableValue`, the composite types. Extending primitives has no benefit, so the
+`FormulaValue` constructor is `internal`. `UntypedObjectValue` is different: it
+wraps a public `IUntypedObject` instead of being subclassed. That was the original
+implementer's choice, not a design principle, and changing it now would be a
+breaking API change. Do not use it as a model for new extension points.
+
+`ToObject()` is reliable for primitives but not for compound values; it should
+have been a `TryToObject()` that can fail. Do not build new semantics on it.
+
+### Equality
+
+`FormulaValue` does not override `Equals` or `GetHashCode`, so C# equality is
+reference equality. Maintainer-stated: do not use `.Equals`; if comparison is
+needed, add an explicit comparison API. This matters most for derived
+`RecordValue`/`TableValue` types, which can refer to arbitrary virtual objects.
+Any such comparison must agree with the interpreter's `=` operator.
+
+Current behavior, not intent: the IR chooses `=` per type (`EqText`,
+`EqDecimals`, `EqPolymorphic`, and so on), and the interpreter implements most of
+them with `RuntimeHelpers.AreEqual`, which uses `ToObject().Equals`. A
+`$$$ coercion` comment marks it as unfinished. Records and tables cannot be
+compared with `=` (the binder rejects it); `EqPolymorphic` compares primary keys.
+Reusing this helper would inherit the `ToObject` weakness above.
+
+Open question: whether Text `=` is intended to be case-sensitive is unresolved.
+`"a" = "A"` currently returns `false` in a default `RecalcEngine`, and no shared
+test covers it. Mike or Greg must decide, since a test would define language
+behavior.
+
 ## Tests
 
 Use shared [expression tests](../../../../tests/Microsoft.PowerFx.Core.Tests.Shared/ExpressionTestCases/README.md)
