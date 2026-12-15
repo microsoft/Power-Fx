@@ -117,8 +117,13 @@ A transform or optimizer that replaces a node must keep its `ResultType` accurat
 Record and table coercion is not exact: when no individual field needs coercion,
 `GetAggregateCoercionNode` returns the child unchanged. A node's `ResultType` is
 then its own static type, which the parent accepts but which may have a wider
-schema than the parent's declared type. Do not assume record or table `ResultType`
-equals the type a consumer expects (observed in code, not a stated rule).
+schema than the parent's declared type.
+
+Record and table values may therefore carry more fields at runtime than a node's
+static `ResultType` declares. The static type is authoritative, and runtimes are
+limited by it. Coercion does not narrow values at runtime, to avoid a significant
+performance cost (maintainer-stated). A backend must not assume a value's field
+set equals the static type's (inference, approved as written by the maintainer).
 
 ## The IR is internal for now, intended to be public
 
@@ -161,13 +166,26 @@ maintainer-decided defect; check status before relying on or "fixing" them.
 - **Suspected, not reproduced:** `DependencyVisitor.Visit(AggregateCoercionNode)`
   visits `FieldCoercions` but not `Child`, unlike `RewritingIRVisitor`. This could
   omit dependencies of the coerced expression. `ApplyDependencyInfoScan` is
-  marked `[Obsolete("Preview")]`.
+  marked `[Obsolete("Preview")]` and is the only user of `DependencyVisitor`
+  (`ApplyDependencyAnalysis` is a separate syntax-based finder). It was added in
+  #2827 (issue #2809) with no discussion of `Child`. A Dataverse-side issue,
+  [Power-Fx-Dataverse#506](https://github.com/microsoft/Power-Fx-Dataverse/issues/506),
+  says the Dataverse Plugins product uses this scan to find the tables an expression
+  reads or writes so users can be blocked from deleting them, and asks that the
+  implementation be validated as robust. Whether that product still calls the Core
+  scan is not established.
 - **Cosmetic:** the `LazyEvalNode` that `And`/`Or` wrap around their right operand
   uses the whole expression's `IRContext`, whereas function-argument lazies use
   the argument's own. `AggregateCoercionNode.ToString` omits `Child`.
-- **Unknown reachability:** for `BinaryOpKind.Invalid` with `=` or `<>`, the
-  translator emits a literal and drops both operands. The V1 binder reports
-  incompatible comparisons as errors first, so this path was not reached.
+- **Intent unresolved:** with `Features.None`, a comparison of incompatible types
+  such as `1 = "a"` or `1/0 = "a"` translates to the constant `False` (`True` for
+  `<>`), and both operands are dropped, so their errors never occur. The V1 binder
+  reports these as errors. The branch came from #479 with no rationale found. The
+  maintainer stated the general principle that IR should not be generated when the
+  binder reports errors, but legacy mode reports no error here, so that principle
+  does not settle this path. The translator also still contains handling for
+  errored bindings (`ErrorNode`), which `ApplyIR` normally prevents by calling
+  `ThrowOnErrors` first.
 
 ## Tests and examples
 

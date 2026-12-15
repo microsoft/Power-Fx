@@ -64,11 +64,24 @@ still open rather than restarting the interview.
 - Use focused tests or temporary diagnostics only when they answer a specific
   uncertainty. Do not claim debugger/test evidence you did not obtain, leave
   instrumentation behind, or change semantics/expected results to test a guess.
+- When the host supports sub-agents, delegate independent fact-finding (blame and
+  PR archaeology, comparison of sibling consumers, locating tests for a claim) to
+  parallel read-only explore agents with a bounded question each, and ask for
+  evidence, not advice. Verify each load-bearing claim a sub-agent reports against
+  the source before using it (one reported a visitor as handling a node that the
+  source shows throwing). Keep the expert conversation and the final judgment in
+  the main session, and do not delegate a single continuous trace.
 
 Prepare a small candidate question bank, not a fixed questionnaire. For each
 candidate, identify the observation, missing knowledge, likely coding mistake,
 and what the answer would add to documentation. Keep working notes in the
 conversation or permitted session storage, not unsolicited repository files.
+
+Keep the candidates as a small design tree, not a flat list. Track each question
+as open, settled, or dropped (answered by code or history), and note which settled
+answer it depends on. The frontier is every open question whose prerequisites are
+already settled. Recompute it after each answer, and show the expert a short tree
+or status summary when resuming. A session store table is a good home for this.
 
 ## 2. Choose questions by expected value
 
@@ -100,8 +113,23 @@ question at a time. If the expert prefers asynchronous responses or a batch,
 provide a small prioritized group and make its dependencies explicit; do not
 assume an answer to an earlier question in a later one.
 
+When two or three frontier questions are independent, you may offer them as one
+numbered round instead of separate turns. Keep a round to at most three questions,
+never put a question in a round whose premise depends on another question in that
+round, and let the expert answer only some of them. Use single questions for
+anything that needs a long explanation or a follow-up.
+
+Give a recommended answer only for decisions the expert is entitled to simply
+accept, such as where to record a rule or how to word it, and word it so that
+"yes" accepts it. For questions about intent, rationale, or history, stay
+neutral: a recommendation anchors the expert and has previously produced a
+framing they had to correct.
+
 Use the host's structured question tool when available. Put essential source
 context in the question because tool output may not be visible to the expert.
+The question must stand alone: never refer to "the answer above" or to text in
+earlier chat, because the expert may not see it (a round that did this had to be
+re-asked in full).
 Default to free-text answers; do not constrain an expert's explanation to guessed
 multiple-choice options. A question should contain:
 
@@ -268,8 +296,11 @@ contracts can be explained with actionable examples and remaining uncertainties
 are explicitly separated. Do not keep interviewing to reach a question count.
 
 Leave a concise handoff: confirmed conclusions, documentation written or awaiting
-confirmation, open questions, and useful evidence still needed. If the user is
-pausing, make resumption possible without requiring the same answers again.
+confirmation, open questions, and useful evidence still needed. Include an
+assumptions ledger: each thing you inferred, or relied on, that the expert never
+stated or confirmed, so nothing is silently treated as established. If the
+frontier is empty, say so; otherwise list the open frontier questions. If the user
+is pausing, make resumption possible without requiring the same answers again.
 Evaluate the interview by decisions clarified and incorrect changes prevented,
 not the number of questions, answers, or Markdown lines produced.
 
