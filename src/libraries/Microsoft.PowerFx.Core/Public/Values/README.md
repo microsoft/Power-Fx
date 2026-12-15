@@ -34,6 +34,12 @@ path validates the host implementation's result:
 A violation is a host contract failure, not a new Fx error rule. Do not catch it
 and silently replace it with blank.
 
+Maintainer-stated: `Type` is the semantically correct view of what a value
+exposes. If an implementation holds fields that are not in `Type`, they must be
+completely hidden and not discoverable. The code agrees: `Fields` enumerates
+`Type.FieldNames`, and `GetField` looks fields up through `Type`. Do not add a
+path that reveals extra fields.
+
 The distinction between the static schema and fields actually present matters.
 For example:
 
