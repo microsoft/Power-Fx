@@ -61,7 +61,9 @@ that `Count()` is cheap, enumeration is a snapshot, or materializing all rows is
 semantically or operationally free.
 
 `Index` is **1-based** and returns a `DValue<RecordValue>`, including an error for
-out-of-range access. `TableValue.ValueName` is the common `Value` column convention
+out-of-range access. By default `Count()` and `Index` work over `Rows`, so an
+error or blank row counts as a row and is returned at its position (observed in
+`TableValue.cs`; a host override may differ). `TableValue.ValueName` is the common `Value` column convention
 for scalar tables, not a guarantee about every table's schema.
 
 When adapting host-backed tables, preserve row types, blank/error rows, and the
@@ -75,7 +77,20 @@ state. `CanShallowCopy` / `MaybeShallowCopy` support mutation handling; not ever
 value supports copying.
 
 IR carries mutation context so the backend can apply the appropriate copy
-behavior. Changing a wrapper or introducing caching must not accidentally share
+behavior. Observed in the code, not stated by a maintainer: copying is lazy and
+happens at the mutation. When the interpreter evaluates a variable in a mutation
+position, `EvalVisitor.GetVariableOrFail` calls `MaybeShallowCopy()` and stores
+the copy back into the variable's slot. Records copy into an `InMemoryRecordValue`
+(a finite set of fields). The built-in in-memory tables copy their row list,
+and nested values are copied as the mutation traverses them. The `RecordValue` copy
+comment says a table's rows may be unbounded and so can't be assumed copyable. The base
+`CanShallowCopy` is `false`, so `MaybeShallowCopy()` returns the same instance for a custom
+`TableValue` that doesn't override it (inference: a mutation then acts on the original
+object). `RecalcEngine.UpdateVariable` rejects a
+`TableValue` whose `CanShallowCopy` is false, so a host-backed table must
+support copying to be stored through that API.
+
+Changing a wrapper or introducing caching must not accidentally share
 mutable state across evaluations. See the
 [threading contract](https://github.com/microsoft/Power-Fx/discussions/1551) and
 [runtime environment guide](../../../Microsoft.PowerFx.Interpreter/Environment/README.md).
