@@ -11,8 +11,17 @@ Table({Value:4},{Value:3},{Value:2},{Value:1})
 >> Sequence(4,-100,0.5)
 Table({Value:-100},{Value:-99.5},{Value:-99},{Value:-98.5})
 
+>> Sequence(0,1,-0.5)
+Table()
+
 >> Sequence(.9)
 Table()
+
+>> Sequence(1.9,1,-0.5)
+Table({Value:1})
+
+>> Sequence(4.9,1,-0.5)
+Table({Value:1},{Value:0.5},{Value:0},{Value:-0.5})
 
 >> Sequence(Blank())
 Table()
