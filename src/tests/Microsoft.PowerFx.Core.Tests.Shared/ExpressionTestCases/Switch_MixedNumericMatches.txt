@@ -1,0 +1,25 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+#SETUP: DecimalSupport
+
+// Issue #1734: a later floating-point match after a failed decimal match.
+>> Switch(Decimal(1), Decimal(2), "decimal", Float(1), "float", "other")
+"float"
+
+>> Switch(Float(1), Decimal(1), "match", "other")
+"match"
+
+// Promoting the whole Switch argument would incorrectly select the earlier decimal match.
+>> Switch(Decimal("9007199254740993"), Decimal("9007199254740992"), "wrong", Float("9007199254740992"), "match", "other")
+"match"
+
+>> Switch(Decimal("9007199254740993"), Decimal("9007199254740992"), "wrong", "other")
+"other"
+
+>> Switch(Decimal(1), Float(2), "wrong", Decimal(1), "match", "other")
+"match"
+
+// A later matching value must still be lazy.
+>> Switch(Decimal(1), Float(1), "match", Float("not a number"), "wrong")
+"match"
