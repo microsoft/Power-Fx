@@ -2624,7 +2624,13 @@ namespace Microsoft.PowerFx.Functions
                     errors.Add(mve);
                 }
 
-                var equal = RuntimeHelpers.AreEqual(test, matchValue);
+                // Match the equality operator's numeric promotion for this pair only.
+                var equal = (test, matchValue) switch
+                {
+                    (DecimalValue left, NumberValue right) => ((double)left.Value).Equals(right.Value),
+                    (NumberValue left, DecimalValue right) => left.Value.Equals((double)right.Value),
+                    _ => RuntimeHelpers.AreEqual(test, matchValue)
+                };
 
                 // Comparison? 
 
