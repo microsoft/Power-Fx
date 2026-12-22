@@ -35,6 +35,7 @@ namespace Microsoft.PowerFx.Core.Texl
         };
 
         // Functions in this list are shared and may show up in other hosts by default.
+        // Promote a new function here only once all hosts are ready to support it.
         internal static readonly TexlFunctionSet _library = new TexlFunctionSet();
 
         public static readonly TexlFunction Abs = _library.Add(new AbsFunction());
@@ -260,7 +261,9 @@ namespace Microsoft.PowerFx.Core.Texl
 
         // Don't add new functions here, follow alpha order
 
-        // _featureGateFunctions functions, not present in all platforms
+        // Stage new cross-host functions here so hosts can adopt them independently.
+        // C# interpreter support alone is insufficient: hosts compiling Power Fx to another
+        // language/runtime must also be ready before a function moves into _library.
         internal static readonly TexlFunctionSet _featureGateFunctions = new TexlFunctionSet();
 
         public static readonly TexlFunction Decimal = _featureGateFunctions.Add(new DecimalFunction());
