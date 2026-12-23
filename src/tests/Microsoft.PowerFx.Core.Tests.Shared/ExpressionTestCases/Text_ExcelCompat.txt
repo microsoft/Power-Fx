@@ -1562,6 +1562,94 @@ Blank()
 >> Text(1, "X")
 "X"
 
+// Letters that are not format specifiers are literals, even where .NET would parse a standard format string
+>> Text(1, "i")
+"i"
+
+>> Text(1, "j")
+"j"
+
+>> Text(1, "k")
+"k"
+
+>> Text(1, "l")
+"l"
+
+>> Text(1, "o")
+"o"
+
+>> Text(1, "q")
+"q"
+
+>> Text(1, "r")
+"r"
+
+>> Text(1, "t")
+"t"
+
+>> Text(1, "u")
+"u"
+
+>> Text(1, "v")
+"v"
+
+>> Text(1, "w")
+"w"
+
+>> Text(1, "I")
+"I"
+
+>> Text(1, "J")
+"J"
+
+>> Text(1, "K")
+"K"
+
+>> Text(1, "L")
+"L"
+
+>> Text(1, "O")
+"O"
+
+>> Text(1, "Q")
+"Q"
+
+>> Text(1, "R")
+"R"
+
+>> Text(1, "T")
+"T"
+
+>> Text(1, "U")
+"U"
+
+>> Text(1, "V")
+"V"
+
+>> Text(1, "W")
+"W"
+
+>> Text(1, "Z")
+"Z"
+
+>> Text(Float(1.5), "r")
+"r"
+
+>> Text(Float(1.5), "R")
+"R"
+
+>> Text(1, "k0")
+"k1"
+
+>> Text(Float(1.5), "r0")
+"r2"
+
+>> Text(DateTime(1983, 6, 3, 2, 53, 9, 0), "t")
+"t"
+
+>> Text(DateTime(1983, 6, 3, 2, 53, 9, 0), "Thh:mm:ssZ")
+"T02:53:09Z"
+
 >> Text(1234567891234, "z'")
 "z'"
 

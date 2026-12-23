@@ -116,7 +116,7 @@ Table()
 "4"
 
 >> Text( 12, MatchOptions.IgnoreCase )
-Error({Kind:ErrorKind.InvalidArgument})
+"i"
 
 >> Weekday( Date(1980,1,1), ErrorKind.Div0 )
 7
