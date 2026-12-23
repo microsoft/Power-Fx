@@ -58,7 +58,15 @@ namespace Microsoft.PowerFx.Core.Utils
         private static readonly IReadOnlyList<char> _dateTimeCharacters = new char[] { 'm', 'M', 'd', 'D', 'y', 'Y', 'h', 'H', 's', 'S', 'a', 'A', 'p', 'P' };
         private static readonly IReadOnlyList<char> _numericCharacters = new char[] { '0', '#' };
         private static readonly IReadOnlyList<char> _unsupportedCharacters = new char[] { '?', '[', '_', '*', '@', ']' };
-        private static readonly IReadOnlyList<char> _specialCharacters = new char[] { 'z', '$', 'b', 'c', 'f', 'n', 'p', 'x', 'B', 'C', 'F', 'N', 'P', 'X' };
+
+        // Literal characters that .NET could otherwise read as a format specifier. A letter by itself, or followed only by digits, is a
+        // standard numeric format string: "r" is round-trip and "k" throws. Date/time letters, 'e' and 'g' are handled separately.
+        private static readonly IReadOnlyList<char> _specialCharacters = new char[]
+        {
+            '$',
+            'b', 'c', 'f', 'i', 'j', 'k', 'l', 'n', 'o', 'p', 'q', 'r', 't', 'u', 'v', 'w', 'x', 'z',
+            'B', 'C', 'F', 'I', 'J', 'K', 'L', 'N', 'O', 'P', 'Q', 'R', 'T', 'U', 'V', 'W', 'X', 'Z'
+        };
 
         /// <summary>
         /// Validate if format string is valid or not and return format string object.
