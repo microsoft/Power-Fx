@@ -1009,6 +1009,17 @@ namespace Microsoft.PowerFx.Functions
                     targetFunction: IsNumeric)
             },
             {
+                BuiltinFunctionsCore.ISOWeekNum,
+                StandardErrorHandling<FormulaValue>(
+                    BuiltinFunctionsCore.ISOWeekNum.Name,
+                    expandArguments: NoArgExpansion,
+                    replaceBlankValues: DoNotReplaceBlank,
+                    checkRuntimeTypes: DateOrTimeOrDateTime,
+                    checkRuntimeValues: DeferRuntimeValueChecking,
+                    returnBehavior: ReturnBehavior.ReturnBlankIfAnyArgIsBlank,
+                    targetFunction: ISOWeekNum)
+            },
+            {
                 BuiltinFunctionsCore.IsToday,
                 StandardErrorHandling<FormulaValue>(
                     BuiltinFunctionsCore.IsToday.Name,
