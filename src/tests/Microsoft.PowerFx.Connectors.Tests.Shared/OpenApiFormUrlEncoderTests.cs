@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -44,6 +45,33 @@ namespace Microsoft.PowerFx.Connectors.Tests
             });
 
             Assert.Equal("a=0.000117", str);
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("de-DE")]
+        [InlineData("fr-FR")]
+        [InlineData("sv-SE")]
+        public async Task UrlEncoderSerializer_NumbersAreCultureInvariant(string culture)
+        {
+            var previousCulture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(culture);
+
+                var str = await SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>()
+                {
+                    ["a"] = (SchemaNumber, FormulaValue.New(-2.5)),
+                    ["b"] = (SchemaNumber, FormulaValue.New(-2.5m))
+                });
+
+                Assert.Equal("a=-2.5&b=-2.5", str);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previousCulture;
+            }
         }
 
         [Fact]

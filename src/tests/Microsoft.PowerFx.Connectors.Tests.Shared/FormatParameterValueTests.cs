@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 using System;
+using System.Globalization;
 using Microsoft.PowerFx.Connectors;
 using Microsoft.PowerFx.Core.IR;
 using Microsoft.PowerFx.Core.Tests;
@@ -103,6 +104,28 @@ namespace Microsoft.PowerFx.Tests
             var result = HttpFunctionInvoker.FormatParameterValue(nv, null, null);
 
             Assert.Equal("42.5", result);
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("de-DE")]
+        [InlineData("fr-FR")]
+        [InlineData("sv-SE")]
+        public void NumericValues_AreCultureInvariant(string culture)
+        {
+            var previousCulture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(culture);
+
+                Assert.Equal("-122.1297", HttpFunctionInvoker.FormatParameterValue(FormulaValue.New(-122.1297), "double", null));
+                Assert.Equal("-122.1297", HttpFunctionInvoker.FormatParameterValue(FormulaValue.New(-122.1297m), "double", null));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previousCulture;
+            }
         }
 
         [Fact]

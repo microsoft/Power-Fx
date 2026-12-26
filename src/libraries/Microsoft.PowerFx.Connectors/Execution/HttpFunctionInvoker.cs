@@ -213,6 +213,7 @@ namespace Microsoft.PowerFx.Connectors
         /// Formats a FormulaValue as a string for use in query, path, or header parameters.
         /// DateTime and Date values are formatted using ISO 8601 to ensure correct wire format,
         /// rather than relying on culture-dependent DateTime.ToString().
+        /// Numbers are formatted using the invariant culture for the same reason.
         /// </summary>
         internal static string FormatParameterValue(FormulaValue paramValue, string schemaFormat, IConvertToUTC utcConverter)
         {
@@ -248,6 +249,16 @@ namespace Microsoft.PowerFx.Connectors
             if (paramValue is DateValue dv)
             {
                 return dv.GetConvertedValue(null).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+
+            if (paramValue is NumberValue nv)
+            {
+                return nv.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (paramValue is DecimalValue decv)
+            {
+                return decv.Value.ToString(CultureInfo.InvariantCulture);
             }
 
             return paramValue.ToObject()?.ToString() ?? string.Empty;
