@@ -136,7 +136,7 @@ namespace Microsoft.PowerFx.Connectors
 
         public override int GetHashCode()
         {
-            return _type.GetHashCode();
+            return ConnectorType.GetHashCode();
         }
 
         public override string TableSymbolName => ConnectorType.Name;

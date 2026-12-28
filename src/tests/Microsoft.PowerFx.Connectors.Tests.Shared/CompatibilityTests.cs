@@ -21,6 +21,47 @@ namespace Microsoft.PowerFx.Tests
             _output = output;
         }
 
+        [Theory]
+        [InlineData(ConnectorCompatibility.CdpCompatibility)]
+        [InlineData(ConnectorCompatibility.PowerAppsCompatibility)]
+        [InlineData(ConnectorCompatibility.SwaggerCompatibility)]
+        public void CdpRecordTypeHashing(ConnectorCompatibility compatibility)
+        {
+            using LoggingTestServer loggingTestServer = new LoggingTestServer(null, _output);
+            using HttpClient httpClient = new HttpClient(loggingTestServer);
+
+            CdpTable tabularTable = new CdpTable("dataset", "table", new List<RawTable>(), null);
+            ConnectorSettings settings = new ConnectorSettings(null) { Compatibility = compatibility };
+            CdpTableResolver tableResolver = new CdpTableResolver(tabularTable, httpClient, "prefix", true, settings, tableMetadataCache: null, new ConsoleLogger(_output));
+            string text = (string)LoggingTestServer.GetFileText(@"Responses\Compatibility GetSchema.json");
+            ConnectorType connectorType = ConnectorFunction.GetCdpTableType(tableResolver, "name", null, "schema/items", StringValue.New(text), settings, "dataset", out var delegationInfo, out _);
+
+            CdpRecordType recordType = Assert.IsType<CdpRecordType>(connectorType.FormulaType);
+            CdpRecordType equalRecordType = new CdpRecordType(connectorType, tableResolver, delegationInfo);
+            Assert.NotSame(recordType, equalRecordType);
+            Assert.Equal(recordType, equalRecordType);
+            Assert.Equal(recordType.GetHashCode(), equalRecordType.GetHashCode());
+
+            TableType tableType = recordType.ToTable();
+            TableType equalTableType = equalRecordType.ToTable();
+            Assert.Equal(tableType, equalTableType);
+            Assert.Equal(tableType.GetHashCode(), equalTableType.GetHashCode());
+            Assert.Equal(recordType, tableType.ToRecord());
+
+            HashSet<FormulaType> types = new HashSet<FormulaType>() { recordType, tableType };
+            Assert.False(types.Add(equalRecordType));
+            Assert.False(types.Add(equalTableType));
+            Assert.Equal(2, types.Count);
+
+            SymbolTable symbols = new SymbolTable();
+            symbols.AddVariable("Users", tableType);
+            RecalcEngine engine = new RecalcEngine(new PowerFxConfig(Features.PowerFxV1));
+            Assert.True(engine.Check("First(Users).Id1", symbolTable: symbols).IsSuccess);
+            var suggestions = engine.Suggest(engine.Check("Use", symbolTable: symbols), 3);
+            Assert.Contains(suggestions.Suggestions, suggestion => suggestion.DisplayText.Text == "Users");
+            Assert.False(loggingTestServer.SendAsyncCalled);
+        }
+
         [Fact]
         public void CompatibilityTest()
         {
