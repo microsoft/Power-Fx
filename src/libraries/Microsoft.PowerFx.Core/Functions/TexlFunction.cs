@@ -106,8 +106,11 @@ namespace Microsoft.PowerFx.Core.Functions
         // Return true if the function is declared as variadic.
         public bool IsVariadicFunction => MaxArity == int.MaxValue;
 
-        // Return true if the function's return value only depends on the global variable
-        // e.g. Today(), Now() depend on the system time.
+        // Allows a volatile call to be evaluated locally and its result supplied as a constant
+        // in a delegated query, e.g. Today() in Filter(CDS, CreatedDate < Today()).
+        // This does not make the function stateless or guarantee a formula-wide time snapshot.
+        // Time functions opt in for practical delegation scenarios. Rand could receive the same
+        // treatment, but was not included because no practical scenario motivated it.
         public virtual bool IsGlobalReliant => false;
 
         // Return true if the function is self-contained (no side effects), or false otherwise.
@@ -497,6 +500,11 @@ namespace Microsoft.PowerFx.Core.Functions
         /// <summary>
         /// Perform sub-expression type checking and produce a return type.
         /// </summary>
+        /// <remarks>
+        /// Kept independent of <see cref="TexlBinding"/> so sub-expression types can be reconstructed
+        /// without a full binding. <c>BinderUtils.TryGetBestOverload</c> calls this without semantic checks;
+        /// binding-dependent validation belongs in <c>CheckSemantics</c>.
+        /// </remarks>
         public virtual bool CheckTypes(CheckTypesContext context, TexlNode[] args, DType[] argTypes, IErrorContainer errors, out DType returnType, out Dictionary<TexlNode, DType> nodeToCoercedTypeMap)
         {
             return CheckTypesCore(context, args, argTypes, errors, out returnType, out nodeToCoercedTypeMap);
