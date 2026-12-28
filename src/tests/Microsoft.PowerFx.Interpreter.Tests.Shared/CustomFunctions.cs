@@ -95,7 +95,7 @@ namespace Microsoft.PowerFx.Tests
 
             var errorResult = engine.Eval("CustomFunctionError(-1)");
             Assert.IsType<ErrorValue>(errorResult);
-            Assert.Equal("An exception has been thrown: arg should be greater than 0", ((ErrorValue)errorResult).Errors.First().Message);
+            Assert.Equal("arg should be greater than 0", ((ErrorValue)errorResult).Errors.First().Message);
 
             Assert.Throws<AggregateException>(() => engine.Eval("CustomFunctionError(0)"));
 
