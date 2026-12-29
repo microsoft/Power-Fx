@@ -1,4 +1,4 @@
-﻿// https://docs.microsoft.com/en-us/powerapps/maker/canvas-apps/functions/function-isblank-isempty
+// https://docs.microsoft.com/en-us/powerapps/maker/canvas-apps/functions/function-isblank-isempty
 
 // Colesce works with numbers
 >> Coalesce( Blank(), 1 )
@@ -287,3 +287,43 @@ false
 
 >> Coalesce(If(1<0,false), If(1<0,true), true)
 true
+
+// ****************************** EDGE CASES ******************************
+
+// Zero and negative numbers are non-blank
+>> Coalesce(0, 1)
+0
+
+>> Coalesce(Blank(), 0, 5)
+0
+
+>> Coalesce(-5, 1)
+-5
+
+>> Coalesce(Blank(), -1, 1)
+-1
+
+>> Coalesce("", 0, 1)
+"0"
+
+>> Coalesce("", -5, 1)
+"-5"
+
+// Short-circuit evaluation with falsy non-blank values
+>> Coalesce(0, 1/0)
+0
+
+>> Coalesce(-1, 1/0)
+-1
+
+>> Coalesce(false, 1/0)
+false
+
+// Multiple Blank() arguments
+>> Coalesce(Blank(), Blank())
+Blank()
+
+// Empty string does not short-circuit before an error
+>> Coalesce("", 1/0, "fallback")
+Error({Kind:ErrorKind.Div0})
+
