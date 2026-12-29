@@ -113,6 +113,14 @@ namespace Microsoft.PowerFx.Core.Texl.Builtins
                     return false;
                 }
 
+                // Mixed decimal and floating-point matches are compared as floats, like the equality operator.
+                // Do not coerce the switch expression globally: a different match may require decimal precision.
+                if ((argTypes[0].Kind == DKind.Decimal && argTypes[i].Kind == DKind.Number) ||
+                    (argTypes[0].Kind == DKind.Number && argTypes[i].Kind == DKind.Decimal))
+                {
+                    continue;
+                }
+
                 if (!argTypes[0].Accepts(argTypes[i], exact: true, useLegacyDateTimeAccepts: false, usePowerFxV1CompatibilityRules: context.Features.PowerFxV1CompatibilityRules) &&
                     !argTypes[i].Accepts(argTypes[0], exact: true, useLegacyDateTimeAccepts: false, usePowerFxV1CompatibilityRules: context.Features.PowerFxV1CompatibilityRules))
                 {
