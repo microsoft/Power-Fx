@@ -95,7 +95,7 @@ namespace Microsoft.PowerFx.Tests
 
             var errorResult = engine.Eval("CustomFunctionError(-1)");
             Assert.IsType<ErrorValue>(errorResult);
-            Assert.Equal("An exception has been thrown: arg should be greater than 0", ((ErrorValue)errorResult).Errors.First().Message);
+            Assert.Equal("arg should be greater than 0", ((ErrorValue)errorResult).Errors.First().Message);
 
             Assert.Throws<AggregateException>(() => engine.Eval("CustomFunctionError(0)"));
 
@@ -1021,6 +1021,48 @@ namespace Microsoft.PowerFx.Tests
                 prop.SetValue(obj, newValue.ToObject());
 
                 return FormulaValue.New(true);
+            }
+        }
+
+        // Error kind is propagated from the exception to the error value.
+        [Theory]
+        [InlineData("ReflectionThrowsSyncFunction()")]
+        [InlineData("ReflectionThrowsAsyncFunction()")]
+        public async Task CustomFunctionErrorExceptionPreservesErrorKind(string expression)
+        {
+            var config = new PowerFxConfig();
+            config.AddFunction(new ReflectionThrowsSyncFunction());
+            config.AddFunction(new ReflectionThrowsAsyncFunction());
+            var engine = new RecalcEngine(config);
+
+            var result = Assert.IsType<ErrorValue>(await engine.EvalAsync(expression, CancellationToken.None));
+            var error = Assert.Single(result.Errors);
+            Assert.Equal(ErrorKind.InvalidArgument, error.Kind);
+        }
+
+        public class ReflectionThrowsSyncFunction : ReflectionFunction
+        {
+            public ReflectionThrowsSyncFunction()
+                : base("ReflectionThrowsSyncFunction", FormulaType.Number)
+            {
+            }
+
+            public static NumberValue Execute()
+            {
+                throw new CustomFunctionErrorException("example", ErrorKind.InvalidArgument);
+            }
+        }
+
+        public class ReflectionThrowsAsyncFunction : ReflectionFunction
+        {
+            public ReflectionThrowsAsyncFunction()
+                : base("ReflectionThrowsAsyncFunction", FormulaType.Number)
+            {
+            }
+
+            public static Task<NumberValue> Execute(CancellationToken cancellationToken)
+            {
+                return Task.FromException<NumberValue>(new CustomFunctionErrorException("example", ErrorKind.InvalidArgument));
             }
         }
 

@@ -317,6 +317,11 @@ namespace Microsoft.PowerFx
             {
                 if (e.InnerException is CustomFunctionErrorException customFunctionErrorException)
                 {
+                    if (customFunctionErrorException.ExpressionError != null)
+                    {
+                        return FormulaValue.NewError(customFunctionErrorException.ExpressionError);
+                    }
+
                     return CommonErrors.RuntimeExceptionError(IRContext.NotInSource(info.RetType), customFunctionErrorException.Message);
                 }
 

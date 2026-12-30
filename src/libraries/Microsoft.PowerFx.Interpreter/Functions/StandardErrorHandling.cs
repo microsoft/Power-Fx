@@ -66,6 +66,8 @@ namespace Microsoft.PowerFx.Functions
                 // Calling ToList() here is a perf improvement as we use this list multiple times
                 List<FormulaValue> runtimeValuesChecked = runtimeTypesChecked.Select((arg, i) => (arg is T t) ? checkRuntimeValues(arg.IRContext, i, t) : arg).ToList();
 
+                // Preserve argument order when aggregating propagated errors.
+                // Errors produced by the target function itself retain the order it chooses.
                 IEnumerable<ErrorValue> errors = runtimeValuesChecked.OfType<ErrorValue>();
                 if (errors.Any())
                 {
