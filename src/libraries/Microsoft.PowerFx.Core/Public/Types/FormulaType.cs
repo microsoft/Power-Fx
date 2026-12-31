@@ -36,6 +36,8 @@ namespace Microsoft.PowerFx.Types
     /// <summary>
     /// Base class for type of a Formula. 
     /// Formula Types are a class hiearchy.
+    /// This is the small public surface over the internal <c>DType</c>, which remains the full-power
+    /// representation that Power Apps still uses directly. Do not expose <c>DType</c> publicly.
     /// </summary>
     [DebuggerDisplay("{_type}")]
     [ThreadSafeImmutable]

@@ -26,7 +26,9 @@ namespace Microsoft.PowerFx
     /// <summary>
     /// Provides symbols to the engine. This includes variables (locals, globals), enums, options sets, and functions.
     /// SymbolTables are mutable to support sessionful scenarios and can be chained together. 
-    /// This is a publicly facing class around a <see cref="INameResolver"/>.
+    /// This is a publicly facing class around a <see cref="INameResolver"/>, the same pattern as
+    /// <see cref="FormulaType"/> over <c>DType</c>: the internal interface is richer (documents, entities, controls)
+    /// because Power Apps still uses it, and this public surface is intentionally smaller.
     /// </summary>
     [DebuggerDisplay("{DebugName}")]
     [NotThreadSafe]
@@ -259,6 +261,8 @@ namespace Microsoft.PowerFx
 
         /// <summary>
         /// Remove variable, entity or constant of a given name. 
+        /// Compiled expressions assume their symbols do not change, so recompile after removing a symbol.
+        /// The removed variable's slot is disposed and using it throws <see cref="InvalidOperationException"/>.
         /// </summary>
         /// <param name="name">display or logical name for the variable or entity to be removed. Logical name of constant to be removed.</param>
         public void RemoveVariable(string name)
