@@ -865,6 +865,25 @@ namespace Microsoft.PowerFx.Functions
             return NumberOrDecimalValue(irContext, (int)weeknum);
         }
 
+        // ISOWeekNum(date) returns the ISO 8601 week number of the year.
+        // ISO weeks start on Monday, and week 1 is the week that contains the year's first Thursday.
+        // The arithmetic is done by hand because System.Globalization.ISOWeek is not available on .NET Standard 2.0.
+        public static FormulaValue ISOWeekNum(EvalVisitor runner, EvalVisitorContext context, IRContext irContext, FormulaValue[] args)
+        {
+            var date = runner.GetNormalizedDateTime(args[0]).Date;
+
+            // Monday = 1 ... Sunday = 7
+            var isoDayOfWeek = date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek;
+
+            // The Thursday of the same ISO week decides which year (and week) the date belongs to.
+            // This never leaves the DateTime range: January 1, 0001 is a Monday and December 31, 9999 is a Friday.
+            var thursday = date.AddDays(4 - isoDayOfWeek);
+
+            var weekNum = ((thursday.DayOfYear - 1) / 7) + 1;
+
+            return NumberOrDecimalValue(irContext, weekNum);
+        }
+
         public static FormulaValue EDate(EvalVisitor runner, EvalVisitorContext context, IRContext irContext, FormulaValue[] args)
         {
             var timeZoneInfo = runner.TimeZoneInfo;

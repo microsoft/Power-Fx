@@ -1056,7 +1056,7 @@ namespace Microsoft.PowerFx.Interpreter.Tests
             var engine1 = new Engine(config);
 
             // Pick a function in core but not implemented in interpreter.
-            var nyiFunc = BuiltinFunctionsCore.ISOWeekNum;
+            var nyiFunc = BuiltinFunctionsCore.ProperT;
 
 #pragma warning disable CS0618 // Type or member is obsolete
             Assert.Contains(nyiFunc, engine1.Functions.Functions);
