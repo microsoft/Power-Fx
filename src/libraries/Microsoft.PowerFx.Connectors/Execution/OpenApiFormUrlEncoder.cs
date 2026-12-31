@@ -95,14 +95,14 @@ namespace Microsoft.PowerFx.Connectors.Execution
         protected override void WriteNumberValue(double numberValue)
         {
             WritePropertyName(null);
-            _writer.Append(numberValue);
+            _writer.Append(numberValue.ToString(CultureInfo.InvariantCulture));
             _wrotePropertyName = false;
         }
 
         protected override void WriteDecimalValue(decimal decimalValue)
         {
             WritePropertyName(null);
-            _writer.Append(decimalValue);
+            _writer.Append(decimalValue.ToString(CultureInfo.InvariantCulture));
             _wrotePropertyName = false;
         }
 

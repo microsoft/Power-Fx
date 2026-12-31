@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -44,6 +45,40 @@ namespace Microsoft.PowerFx.Connectors.Tests
             });
 
             Assert.Equal("a=0.000117", str);
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("de-DE")]
+        [InlineData("fr-FR")]
+        [InlineData("sv-SE")]
+        public void UrlEncoderSerializer_NumbersAreCultureInvariant(string culture)
+        {
+            new CultureInfo(culture).RunOnIsolatedThread((cultureInfo) =>
+            {
+                CultureInfo.CurrentCulture = cultureInfo;
+
+                // Wait here so that serialization and the assertion finish on this thread.
+                var str = SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>(StringComparer.Ordinal)
+                {
+                    ["a"] = (SchemaNumber, FormulaValue.New(-2.5)),
+                    ["b"] = (SchemaNumber, FormulaValue.New(-2.5m))
+                }).GetAwaiter().GetResult();
+
+                Assert.Equal("a=-2.5&b=-2.5", str);
+            });
+        }
+
+        [Fact]
+        public async Task UrlEncoderSerializer_Decimal_KeepsPrecision()
+        {
+            // 2^53 + 1 cannot be represented as a double.
+            var str = await SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>(StringComparer.Ordinal)
+            {
+                ["a"] = (SchemaNumber, FormulaValue.New(9007199254740993m))
+            });
+
+            Assert.Equal("a=9007199254740993", str);
         }
 
         [Fact]
