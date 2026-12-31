@@ -52,26 +52,33 @@ namespace Microsoft.PowerFx.Connectors.Tests
         [InlineData("de-DE")]
         [InlineData("fr-FR")]
         [InlineData("sv-SE")]
-        public async Task UrlEncoderSerializer_NumbersAreCultureInvariant(string culture)
+        public void UrlEncoderSerializer_NumbersAreCultureInvariant(string culture)
         {
-            var previousCulture = CultureInfo.CurrentCulture;
-
-            try
+            new CultureInfo(culture).RunOnIsolatedThread((cultureInfo) =>
             {
-                CultureInfo.CurrentCulture = new CultureInfo(culture);
+                CultureInfo.CurrentCulture = cultureInfo;
 
-                var str = await SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>()
+                // Wait here so that serialization and the assertion finish on this thread.
+                var str = SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>(StringComparer.Ordinal)
                 {
                     ["a"] = (SchemaNumber, FormulaValue.New(-2.5)),
                     ["b"] = (SchemaNumber, FormulaValue.New(-2.5m))
-                });
+                }).GetAwaiter().GetResult();
 
                 Assert.Equal("a=-2.5&b=-2.5", str);
-            }
-            finally
+            });
+        }
+
+        [Fact]
+        public async Task UrlEncoderSerializer_Decimal_KeepsPrecision()
+        {
+            // 2^53 + 1 cannot be represented as a double.
+            var str = await SerializeUrlEncoderAsync(new Dictionary<string, (OpenApiSchema Schema, FormulaValue Value)>(StringComparer.Ordinal)
             {
-                CultureInfo.CurrentCulture = previousCulture;
-            }
+                ["a"] = (SchemaNumber, FormulaValue.New(9007199254740993m))
+            });
+
+            Assert.Equal("a=9007199254740993", str);
         }
 
         [Fact]

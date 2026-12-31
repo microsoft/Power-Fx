@@ -113,19 +113,13 @@ namespace Microsoft.PowerFx.Tests
         [InlineData("sv-SE")]
         public void NumericValues_AreCultureInvariant(string culture)
         {
-            var previousCulture = CultureInfo.CurrentCulture;
-
-            try
+            new CultureInfo(culture).RunOnIsolatedThread((cultureInfo) =>
             {
-                CultureInfo.CurrentCulture = new CultureInfo(culture);
+                CultureInfo.CurrentCulture = cultureInfo;
 
                 Assert.Equal("-122.1297", HttpFunctionInvoker.FormatParameterValue(FormulaValue.New(-122.1297), "double", null));
                 Assert.Equal("-122.1297", HttpFunctionInvoker.FormatParameterValue(FormulaValue.New(-122.1297m), "double", null));
-            }
-            finally
-            {
-                CultureInfo.CurrentCulture = previousCulture;
-            }
+            });
         }
 
         [Fact]
